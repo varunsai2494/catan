@@ -257,7 +257,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .edge-hit { cursor: pointer; pointer-events: stroke; }
 .vertex-hit { pointer-events: all; }
 .edge-pulse { animation: buildPulse 1.1s ease-in-out infinite; }
-/* Road motif: zig-zag connected by solid dots (board + UI icons) */
+/* Road icon motif: zig-zag connected by solid dots (player view / UI only; board roads are solid bars) */
 .road-icon { display: inline-block; vertical-align: -2px; flex: none; }
 .sb-stat .road-icon, .mini-badge .road-icon { vertical-align: -1px; }
 /* Stack-of-cards icon: total resource cards */
@@ -843,7 +843,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v31"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v32"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -934,40 +934,24 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     for (var i = 0; i < COLORS.length; i++) if (COLORS[i].id === cid) return COLORS[i].text;
     return "#fff";
   }
-  /* Road style: a zig-zag connected by solid dots. Board roads are inset
-     from both vertices so settlements/cities stay unobscured; the same
-     motif is the UI road icon (build button, longest-road chip, badges). */
-  function roadZigzagPoints(x1, y1, x2, y2) {
-    var dx = x2 - x1, dy = y2 - y1;
-    var len = Math.sqrt(dx * dx + dy * dy) || 1;
-    var px = -dy / len, py = dx / len; // unit perpendicular
-    var ts = [0.15, 0.29, 0.43, 0.57, 0.71, 0.85];
-    var offs = [0, 5.2, -5.2, 5.2, -5.2, 0];
-    var pts = [];
-    for (var i = 0; i < ts.length; i++) {
-      pts.push({
-        x: x1 + dx * ts[i] + px * offs[i],
-        y: y1 + dy * ts[i] + py * offs[i]
-      });
-    }
-    return pts;
-  }
-  function roadZigzagSvg(x1, y1, x2, y2, col, opts) {
+  /* Board roads: clean solid player-colored bars with a dark outline,
+     inset from both vertices so settlements/cities stay unobscured.
+     The zig-zag-and-dots motif is ONLY the UI road icon below
+     (top player view / longest-road chip / badge / build button / dev). */
+  function boardRoadSvg(x1, y1, x2, y2, col, opts) {
     opts = opts || {};
-    var pts = roadZigzagPoints(x1, y1, x2, y2);
-    var line = pts.map(function (q) { return q.x.toFixed(1) + "," + q.y.toFixed(1); }).join(" ");
+    var ax = x1 + (x2 - x1) * 0.15, ay = y1 + (y2 - y1) * 0.15;
+    var bx = x1 + (x2 - x1) * 0.85, by = y1 + (y2 - y1) * 0.85;
     var out = "";
     if (opts.underlay !== false) {
-      out += '<polyline points="' + line + '" fill="none" stroke="' + (opts.underlay || "#0b1622") +
-        '" stroke-width="' + (opts.underWidth || 7.5) + '" stroke-linejoin="round" stroke-linecap="round" pointer-events="none"/>';
+      out += '<line x1="' + ax.toFixed(1) + '" y1="' + ay.toFixed(1) + '" x2="' + bx.toFixed(1) +
+        '" y2="' + by.toFixed(1) + '" stroke="' + (opts.underlay || "#0b1622") +
+        '" stroke-width="' + (opts.underWidth || 9.5) + '" stroke-linecap="round" pointer-events="none"/>';
     }
-    out += '<polyline class="' + (opts.cls || "road-zigzag") + '" points="' + line + '" fill="none" stroke="' + col +
-      '" stroke-width="' + (opts.width || 4) + '" stroke-linejoin="round" stroke-linecap="round" pointer-events="none"' +
+    out += '<line class="' + (opts.cls || "board-road") + '" x1="' + ax.toFixed(1) + '" y1="' + ay.toFixed(1) +
+      '" x2="' + bx.toFixed(1) + '" y2="' + by.toFixed(1) + '" stroke="' + col +
+      '" stroke-width="' + (opts.width || 5.5) + '" stroke-linecap="round" pointer-events="none"' +
       (opts.opacity ? ' opacity="' + opts.opacity + '"' : "") + '/>';
-    for (var i = 0; i < pts.length; i++) {
-      out += '<circle class="road-dot" cx="' + pts[i].x.toFixed(1) + '" cy="' + pts[i].y.toFixed(1) +
-        '" r="' + (opts.dotR || 3.5) + '" fill="' + col + '" stroke="#0b1622" stroke-width="1.3" pointer-events="none"/>';
-    }
     return out;
   }
   function roadIcon(col, w) {
@@ -6546,12 +6530,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var ev1 = b.vertices[e.v1], ev2 = b.vertices[e.v2];
       if (e.owner !== null) {
         var col = colorHex(getPlayer(e.owner).color);
-        edgeLayer += roadZigzagSvg(ev1.x, ev1.y, ev2.x, ev2.y, col);
+        edgeLayer += boardRoadSvg(ev1.x, ev1.y, ev2.x, ev2.y, col);
       } else if (validE.indexOf(ei) !== -1) {
         // Bright, thick highlight + midpoint dot so the target is obvious.
         edgeLayer += '<line x1="' + ev1.x + '" y1="' + ev1.y + '" x2="' + ev2.x + '" y2="' + ev2.y + '" stroke="rgba(220,232,240,0.5)" stroke-width="12" stroke-linecap="round" pointer-events="none"/>';
-        edgeLayer += '<g class="edge-pulse">' + roadZigzagSvg(ev1.x, ev1.y, ev2.x, ev2.y, "#2f9d78",
-          { underlay: "rgba(11,22,34,0.55)", underWidth: 8, width: 4, dotR: 3.6 }) + '</g>';
+        edgeLayer += '<g class="edge-pulse">' + boardRoadSvg(ev1.x, ev1.y, ev2.x, ev2.y, "#2f9d78",
+          { underlay: "rgba(11,22,34,0.55)", underWidth: 10, width: 5 }) + '</g>';
         // Fat invisible hit line on the TOP layer (settlements/ports/hex
         // art can't intercept the tap), inset from the junctions so
         // neighbouring valid edges don't steal each other's taps.
@@ -6615,8 +6599,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         var ee = b.edges[lev.edgeId];
         var ea = b.vertices[ee.v1], eb = b.vertices[ee.v2];
         eventLayer += '<g class="event-ring" opacity="0.75">' +
-          roadZigzagSvg(ea.x, ea.y, eb.x, eb.y, "#f5b942",
-            { underlay: "rgba(245,185,66,0.35)", underWidth: 11, width: 5, dotR: 4.2 }) + '</g>';
+          boardRoadSvg(ea.x, ea.y, eb.x, eb.y, "#f5b942",
+            { underlay: "rgba(245,185,66,0.35)", underWidth: 12, width: 6 }) + '</g>';
       }
     }
     // Confirmation ghost preview: exactly what will happen, not yet final.
@@ -6638,7 +6622,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         previewLayer += '<line class="confirm-preview-ring" x1="' + pa.x + '" y1="' + pa.y +
           '" x2="' + pb2.x + '" y2="' + pb2.y + '" stroke="#f5b942" stroke-width="13" ' +
           'stroke-linecap="round" opacity="0.65" pointer-events="none"/>' +
-          roadZigzagSvg(pa.x, pa.y, pb2.x, pb2.y, pc);
+          boardRoadSvg(pa.x, pa.y, pb2.x, pb2.y, pc);
       } else if (pv.kind === "hex" && b.hexes[pv.id]) {
         var ph = b.hexes[pv.id];
         previewLayer += '<circle class="confirm-preview-ring" cx="' + ph.x + '" cy="' + ph.y +
