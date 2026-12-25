@@ -1612,7 +1612,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v65"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v66"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -2097,7 +2097,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       sp.style.setProperty("--s", size.toFixed(1) + "px");
       sp.style.setProperty("--h", (streamer ? size * 2.4 : size).toFixed(1) + "px");
       sp.style.setProperty("--br", Math.random() < 0.35 ? "50%" : "2px");
-      sp.style.setProperty("--c", debris ? ["#1e1b2e","#3b0764","#581c87","#0f172a"][i % 4] : cols[i % cols.length]);
+      sp.style.setProperty("--c", cols[i % cols.length]);
       box.appendChild(sp);
       if (typeof sp.animate !== "function") continue;
       var x = (Math.random() * 2 - 1) * vw * 0.46;
@@ -2277,7 +2277,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       sp.style.setProperty("--s", size.toFixed(1) + "px");
       sp.style.setProperty("--h", (Math.random() < 0.35 ? size * 2.6 : size).toFixed(1) + "px");
       sp.style.setProperty("--br", Math.random() < 0.4 ? "50%" : "2px");
-      sp.style.setProperty("--c", cols[i % cols.length]);
+      sp.style.setProperty("--c", debris ? ["#1e1b2e","#3b0764","#581c87","#0f172a"][i % 4] : cols[i % cols.length]);
       box.appendChild(sp);
       if (typeof sp.animate !== "function") continue;
       var ang = Math.random() * Math.PI * 2;
