@@ -950,7 +950,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v46"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v47"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -6835,6 +6835,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         for (var pd = 0; pd < pips; pd++) {
           pipDots += '<circle cx="' + (tx + (pd - (pips - 1) / 2) * 4.4) + '" cy="' + (ty + 10) + '" r="1.4" fill="' + (isHot ? "#a83226" : "#5d4c2e") + '"/>';
         }
+        if (isRobber) {
+          // Blocked number stays fully visible: bright double ring
+          // around token, drawn in tokenLayer above robber.
+          tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="19.2" fill="none" stroke="rgba(255,255,255,0.95)" stroke-width="3.4"/>';
+          tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="19.2" fill="none" stroke="#c62f24" stroke-width="1.8" stroke-dasharray="5 3.4"/>';
+        }
         tokenLayer += '<circle cx="' + tx + '" cy="' + (ty + 2.4) + '" r="16.5" fill="rgba(24,26,20,0.45)"/>';
         tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="16.5" fill="url(#tokenGrad)" stroke="#2e2a20" stroke-width="2" class="' + glowCls + '"/>';
         tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="13.4" fill="none" stroke="rgba(122,92,42,0.65)" stroke-width="1"/>';
@@ -6843,12 +6849,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         // CRITICAL: token is drawn in tokenLayer ABOVE the robber
         // (see assembly order) — robber can never mask the number.
         // No strikethrough/tint either.
-      } else {
-        tokenLayer += '<circle cx="' + tx + '" cy="' + (ty + 2.2) + '" r="14.5" fill="rgba(24,26,20,0.40)"/>';
-        tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="14.5" fill="url(#tokenGrad)" stroke="#2e2a20" stroke-width="1.8"/>';
-        tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="11.6" fill="none" stroke="rgba(122,92,42,0.65)" stroke-width="1"/>';
-        tokenLayer += '<path d="M' + (tx - 7.5) + ' ' + (ty + 4) + ' Q' + tx + ' ' + (ty - 5) + ' ' + (tx + 7.5) + ' ' + (ty + 4) + '" fill="none" stroke="#7a5c2a" stroke-width="1.8" stroke-linecap="round"/>';
       }
+      // Desert (number===null): NO number token at all — a blank
+      // token looked like a masked number. Label pill only.
       var labelW = Math.min(80, Math.max(52, tileLabel.length * 5.6 + 20));
       var lst = TERRAIN_STYLE[h.terrain] || TERRAIN_STYLE.wood;
       tokenLayer += '<rect x="' + (h.x - labelW / 2) + '" y="' + (h.y + 29.5) + '" width="' + labelW + '" height="16" rx="8" fill="' + lst.labelBg + '" stroke="' + lst.labelStroke + '" stroke-width="1.4"/>';
