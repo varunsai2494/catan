@@ -923,7 +923,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       return;
     }
     if (rtc.pendingPc) { try { rtc.pendingPc.close(); } catch (e) {} }
-    var pc = new RTCPeerConnection({ iceServers: [{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"},{urls:"stun:stun.cloudflare.com:3478"}] });
+    var pc = new RTCPeerConnection({ iceServers: [{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"},{urls:"turn:openrelay.metered.ca:80",username:"openrelayproject",credential:"openrelayproject"},{urls:"turn:openrelay.metered.ca:443",username:"openrelayproject",credential:"openrelayproject"},{urls:"turn:openrelay.metered.ca:443?transport=tcp",username:"openrelayproject",credential:"openrelayproject"}] });
     var dc = pc.createDataChannel("catan-sync", { ordered: true });
     rtc.pendingPc = pc;
     rtc.pendingDc = dc;
@@ -977,7 +977,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       return;
     }
     if (rtc.viewerPc) { try { rtc.viewerPc.close(); } catch (e) {} }
-    var pc = new RTCPeerConnection({ iceServers: [{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"},{urls:"stun:stun.cloudflare.com:3478"}] });
+    var pc = new RTCPeerConnection({ iceServers: [{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"},{urls:"turn:openrelay.metered.ca:80",username:"openrelayproject",credential:"openrelayproject"},{urls:"turn:openrelay.metered.ca:443",username:"openrelayproject",credential:"openrelayproject"},{urls:"turn:openrelay.metered.ca:443?transport=tcp",username:"openrelayproject",credential:"openrelayproject"}] });
     rtc.viewerPc = pc;
     rtc.viewerAnswerCode = "Generating join code…";
     rtc.viewerConnected = false;
