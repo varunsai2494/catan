@@ -950,7 +950,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v45"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v46"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -1050,24 +1050,165 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     for (var i = 0; i < COLORS.length; i++) if (COLORS[i].id === cid) return COLORS[i].text;
     return "#fff";
   }
-  /* Board roads: clean solid player-colored bars with a dark outline,
-     inset from both vertices so settlements/cities stay unobscured.
-     The zig-zag-and-dots motif is ONLY the UI road icon below
-     (top player view / longest-road chip / badge / build button / dev). */
+  /* Shade a #rrggbb colour by factor (<1 darker, >1 lighter). */
+  function shadeColor(hex, f) {
+    var n = parseInt(String(hex).replace("#", ""), 16);
+    if (isNaN(n)) return hex;
+    function ch(v) { return Math.max(0, Math.min(255, Math.round(v * f))); }
+    var r = ch((n >> 16) & 255), g = ch((n >> 8) & 255), b = ch(n & 255);
+    return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+  }
+  /* Board roads: raised isometric plank/bar in player colour —
+     lit top face, darker side face facing the viewer, end cap,
+     plank seams, top highlight and a soft ground shadow. Inset
+     from both vertices so settlements/cities stay unobscured and
+     the bar never reaches a tile number. The zig-zag-and-dots
+     motif is ONLY the UI road icon below (top player view /
+     longest-road chip / badge / build button / dev). */
   function boardRoadSvg(x1, y1, x2, y2, col, opts) {
     opts = opts || {};
-    var ax = x1 + (x2 - x1) * 0.15, ay = y1 + (y2 - y1) * 0.15;
-    var bx = x1 + (x2 - x1) * 0.85, by = y1 + (y2 - y1) * 0.85;
-    var out = "";
-    if (opts.underlay !== false) {
-      out += '<line x1="' + ax.toFixed(1) + '" y1="' + ay.toFixed(1) + '" x2="' + bx.toFixed(1) +
-        '" y2="' + by.toFixed(1) + '" stroke="' + (opts.underlay || "#0b1622") +
-        '" stroke-width="' + (opts.underWidth || 9.5) + '" stroke-linecap="round" pointer-events="none"/>';
+    var ax = x1 + (x2 - x1) * 0.16, ay = y1 + (y2 - y1) * 0.16;
+    var bx = x1 + (x2 - x1) * 0.84, by = y1 + (y2 - y1) * 0.84;
+    var dx = bx - ax, dy = by - ay;
+    var len = Math.sqrt(dx * dx + dy * dy) || 1;
+    var ux = dx / len, uy = dy / len;
+    var nx = -uy, ny = ux;                 // normal to the road
+    var half = (opts.width || 5.5) / 2;     // half width of top face
+    var lift = 2.4;                         // top face raised above ground
+    var depth = 3.2;                        // side face height
+    // Viewer-facing side: normal flipped to point down-screen.
+    var sx = nx, sy = ny;
+    if (sy < 0) { sx = -sx; sy = -sy; }
+    function pt(x, y) { return x.toFixed(1) + "," + y.toFixed(1); }
+    var aTx = ax, aTy = ay - lift, bTx = bx, bTy = by - lift;
+    var outline = opts.underlay === false ? "#0b1622" : (opts.underlay || "#0b1622");
+    var out = '<g pointer-events="none"' +
+      (opts.opacity ? ' opacity="' + opts.opacity + '"' : "") + '>';
+    // Ground shadow, offset down-right from the upper-left light.
+    out += '<line x1="' + (ax + 2).toFixed(1) + '" y1="' + (ay + 3.4).toFixed(1) +
+      '" x2="' + (bx + 2).toFixed(1) + '" y2="' + (by + 3.4).toFixed(1) +
+      '" stroke="rgba(2,8,16,0.45)" stroke-width="' + ((opts.width || 5.5) + 3.4) +
+      '" stroke-linecap="round"/>';
+    // Side face (darker) between top edge and ground edge.
+    out += '<polygon points="' +
+      pt(aTx + sx * half, aTy + sy * half) + " " + pt(bTx + sx * half, bTy + sy * half) + " " +
+      pt(bTx + sx * half, bTy + sy * half + depth) + " " + pt(aTx + sx * half, aTy + sy * half + depth) +
+      '" fill="' + shadeColor(col, 0.52) + '" stroke="' + outline + '" stroke-width="1.3" stroke-linejoin="round"/>';
+    // Far end cap.
+    out += '<polygon points="' +
+      pt(bTx - nx * half, bTy - ny * half) + " " + pt(bTx + nx * half, bTy + ny * half) + " " +
+      pt(bTx + nx * half, bTy + ny * half + depth) + " " + pt(bTx - nx * half, bTy - ny * half + depth) +
+      '" fill="' + shadeColor(col, 0.68) + '" stroke="' + outline + '" stroke-width="1.3" stroke-linejoin="round"/>';
+    // Top face (player colour, lit).
+    out += '<polygon class="' + (opts.cls || "board-road") + '" points="' +
+      pt(aTx - nx * half, aTy - ny * half) + " " + pt(bTx - nx * half, bTy - ny * half) + " " +
+      pt(bTx + nx * half, bTy + ny * half) + " " + pt(aTx + nx * half, aTy + ny * half) +
+      '" fill="' + col + '" stroke="' + outline + '" stroke-width="1.4" stroke-linejoin="round"/>';
+    // Plank seams across the top face.
+    for (var t = 0.28; t < 0.85; t += 0.24) {
+      var mx = aTx + dx * t, my = aTy + dy * t;
+      out += '<line x1="' + (mx - nx * half).toFixed(1) + '" y1="' + (my - ny * half).toFixed(1) +
+        '" x2="' + (mx + nx * half).toFixed(1) + '" y2="' + (my + ny * half).toFixed(1) +
+        '" stroke="rgba(5,10,18,0.38)" stroke-width="1.1"/>';
     }
-    out += '<line class="' + (opts.cls || "board-road") + '" x1="' + ax.toFixed(1) + '" y1="' + ay.toFixed(1) +
-      '" x2="' + bx.toFixed(1) + '" y2="' + by.toFixed(1) + '" stroke="' + col +
-      '" stroke-width="' + (opts.width || 5.5) + '" stroke-linecap="round" pointer-events="none"' +
-      (opts.opacity ? ' opacity="' + opts.opacity + '"' : "") + '/>';
+    // Highlight along the lit edge of the top face.
+    out += '<line x1="' + (aTx - sx * half * 0.55).toFixed(1) + '" y1="' + (aTy - sy * half * 0.55).toFixed(1) +
+      '" x2="' + (bTx - sx * half * 0.55).toFixed(1) + '" y2="' + (bTy - sy * half * 0.55).toFixed(1) +
+      '" stroke="rgba(255,255,255,0.5)" stroke-width="1.3" stroke-linecap="round"/>';
+    out += "</g>";
+    return out;
+  }
+  /* Isometric 3D settlement: house with shaded front/side walls,
+     hip roof (lit front slope, darker side slope), door, window,
+     ground shadow. Player colour throughout; ~21 wide, base at
+     the vertex, clear of neighbouring vertices and tile numbers. */
+  function settlementSvg(x, y, col) {
+    function P(dx, dy) { return (x + dx).toFixed(1) + "," + (y + dy).toFixed(1); }
+    var ink = 'stroke="#0b1622" stroke-width="1.6" stroke-linejoin="round"';
+    return '<g pointer-events="none">' +
+      '<ellipse cx="' + (x + 2) + '" cy="' + (y + 9.6) + '" rx="11.5" ry="3.2" fill="rgba(2,8,16,0.45)"/>' +
+      // Side wall (darker) then front wall (lit player colour).
+      '<polygon points="' + P(1, -3) + " " + P(8, -7) + " " + P(8, 5) + " " + P(1, 9) +
+        '" fill="' + shadeColor(col, 0.62) + '" ' + ink + '/>' +
+      '<polygon points="' + P(-9, -3) + " " + P(1, -3) + " " + P(1, 9) + " " + P(-9, 9) +
+        '" fill="' + shadeColor(col, 1.08) + '" ' + ink + '/>' +
+      '<polygon points="' + P(-9, -3) + " " + P(-6.4, -3) + " " + P(-6.4, 9) + " " + P(-9, 9) +
+        '" fill="rgba(255,255,255,0.22)"/>' +
+      // Hip roof: side slope darkest, front slope mid, ridge light.
+      '<polygon points="' + P(2.5, -3) + " " + P(9.5, -7) + " " + P(3, -16.5) +
+        '" fill="' + shadeColor(col, 0.5) + '" ' + ink + '/>' +
+      '<polygon points="' + P(-10.5, -3) + " " + P(2.5, -3) + " " + P(3, -16.5) + " " + P(-4, -12.5) +
+        '" fill="' + shadeColor(col, 0.78) + '" ' + ink + '/>' +
+      '<line x1="' + (x - 4) + '" y1="' + (y - 12.5) + '" x2="' + (x + 3) + '" y2="' + (y - 16.5) +
+        '" stroke="rgba(255,255,255,0.65)" stroke-width="1.6" stroke-linecap="round"/>' +
+      '<line x1="' + (x - 10.5) + '" y1="' + (y - 3) + '" x2="' + (x + 2.5) + '" y2="' + (y - 3) +
+        '" stroke="rgba(5,10,18,0.45)" stroke-width="1.4"/>' +
+      // Door + lit window on the front wall, small side window.
+      '<path d="M' + (x - 5.6) + " " + (y + 9) + " L" + (x - 5.6) + " " + (y + 2.6) +
+        " Q" + (x - 4) + " " + (y + 0.8) + " " + (x - 2.4) + " " + (y + 2.6) +
+        " L" + (x - 2.4) + " " + (y + 9) + ' Z" fill="#241a12" stroke="#0b1622" stroke-width="1.1"/>' +
+      '<rect x="' + (x - 1.2) + '" y="' + (y + 0.6) + '" width="3.4" height="3.8" rx="0.7" fill="#ffe9a8" stroke="#0b1622" stroke-width="1"/>' +
+      '<path d="M' + (x + 0.5) + " " + (y + 0.6) + " L" + (x + 0.5) + " " + (y + 4.4) +
+        " M" + (x - 1.2) + " " + (y + 2.5) + " L" + (x + 2.2) + " " + (y + 2.5) +
+        '" stroke="#8a6a35" stroke-width="0.8"/>' +
+      '<polygon points="' + P(4.2, -0.6) + " " + P(6.6, -2) + " " + P(6.6, 1.4) + " " + P(4.2, 2.8) +
+        '" fill="#ffe9a8" stroke="#0b1622" stroke-width="0.9" stroke-linejoin="round"/>' +
+      "</g>";
+  }
+  /* Isometric 3D city: larger keep/tower with battlements, top
+     slab, banner flag, arched door, lit windows, ground shadow.
+     Clearly bigger than a settlement; player colour throughout. */
+  function citySvg(x, y, col) {
+    function P(dx, dy) { return (x + dx).toFixed(1) + "," + (y + dy).toFixed(1); }
+    var ink = 'stroke="#0b1622" stroke-width="1.7" stroke-linejoin="round"';
+    var out = '<g pointer-events="none">' +
+      '<ellipse cx="' + (x + 2.5) + '" cy="' + (y + 11) + '" rx="13.5" ry="3.8" fill="rgba(2,8,16,0.5)"/>' +
+      // Side wall (darker) then front wall (lit player colour).
+      '<polygon points="' + P(2, -9) + " " + P(10, -14) + " " + P(10, 6) + " " + P(2, 11) +
+        '" fill="' + shadeColor(col, 0.6) + '" ' + ink + '/>' +
+      '<polygon points="' + P(-11, -9) + " " + P(2, -9) + " " + P(2, 11) + " " + P(-11, 11) +
+        '" fill="' + shadeColor(col, 1.08) + '" ' + ink + '/>' +
+      '<polygon points="' + P(-11, -9) + " " + P(-7.8, -9) + " " + P(-7.8, 11) + " " + P(-11, 11) +
+        '" fill="rgba(255,255,255,0.22)"/>' +
+      // Stone courses on front + side.
+      '<path d="M' + (x - 11) + " " + (y - 2) + " L" + (x + 2) + " " + (y - 2) +
+        " M" + (x - 11) + " " + (y + 5) + " L" + (x + 2) + " " + (y + 5) +
+        '" stroke="rgba(5,10,18,0.3)" stroke-width="1.1"/>' +
+      '<path d="M' + (x + 2) + " " + (y - 2) + " L" + (x + 10) + " " + (y - 7) +
+        " M" + (x + 2) + " " + (y + 5) + " L" + (x + 10) + " " + (y) +
+        '" stroke="rgba(5,10,18,0.35)" stroke-width="1.1"/>' +
+      // Top slab (iso parallelogram, lightest) + battlements.
+      '<polygon points="' + P(-12, -9) + " " + P(2, -9) + " " + P(11, -14.5) + " " + P(-3, -14.5) +
+        '" fill="' + shadeColor(col, 1.28) + '" ' + ink + '/>';
+    // Crenellations along the front and side top edges.
+    var fx = [-11.4, -7.6, -3.8, 0];
+    for (var i = 0; i < fx.length; i++) {
+      out += '<rect x="' + (x + fx[i]) + '" y="' + (y - 13.4) + '" width="2.9" height="4.6" rx="0.6" fill="' +
+        shadeColor(col, 0.92) + '" stroke="#0b1622" stroke-width="1.2"/>';
+    }
+    var sxp = [[3.4, -10.6], [6.6, -12.4]];
+    for (var j = 0; j < sxp.length; j++) {
+      out += '<polygon points="' + P(sxp[j][0], sxp[j][1]) + " " + P(sxp[j][0] + 2.6, sxp[j][1] - 1.6) + " " +
+        P(sxp[j][0] + 2.6, sxp[j][1] + 2.8) + " " + P(sxp[j][0], sxp[j][1] + 4.4) +
+        '" fill="' + shadeColor(col, 0.66) + '" stroke="#0b1622" stroke-width="1.2" stroke-linejoin="round"/>';
+    }
+    out +=
+      // Banner pole + flag in player colour with cream stripe.
+      '<line x1="' + (x - 1) + '" y1="' + (y - 13) + '" x2="' + (x - 1) + '" y2="' + (y - 23) +
+        '" stroke="#241a12" stroke-width="1.7" stroke-linecap="round"/>' +
+      '<polygon points="' + P(-1, -23) + " " + P(7.5, -20.6) + " " + P(-1, -18.2) +
+        '" fill="' + col + '" stroke="#0b1622" stroke-width="1.3" stroke-linejoin="round"/>' +
+      '<polygon points="' + P(-1, -21.4) + " " + P(4.6, -20.2) + " " + P(-1, -19.4) +
+        '" fill="rgba(255,246,230,0.85)"/>' +
+      // Arched door + lit windows.
+      '<path d="M' + (x - 7.4) + " " + (y + 11) + " L" + (x - 7.4) + " " + (y + 3.4) +
+        " Q" + (x - 5) + " " + (y + 0.8) + " " + (x - 2.6) + " " + (y + 3.4) +
+        " L" + (x - 2.6) + " " + (y + 11) + ' Z" fill="#241a12" stroke="#0b1622" stroke-width="1.2"/>' +
+      '<rect x="' + (x - 1.4) + '" y="' + (y - 6.4) + '" width="3.2" height="4.4" rx="1.4" fill="#ffe9a8" stroke="#0b1622" stroke-width="1"/>' +
+      '<rect x="' + (x - 9.6) + '" y="' + (y - 6.4) + '" width="3.2" height="4.4" rx="1.4" fill="#ffe9a8" stroke="#0b1622" stroke-width="1"/>' +
+      '<polygon points="' + P(5, -6.4) + " " + P(7.8, -8.2) + " " + P(7.8, -3.6) + " " + P(5, -1.8) +
+        '" fill="#ffe9a8" stroke="#0b1622" stroke-width="0.9" stroke-linejoin="round"/>' +
+      "</g>";
     return out;
   }
   function roadIcon(col, w) {
@@ -6442,6 +6583,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     d += '<linearGradient id="robberBase" x1="0" y1="0" x2="0" y2="1">' +
       '<stop offset="0" stop-color="#5a4636"/><stop offset="0.45" stop-color="#33271d"/>' +
       '<stop offset="1" stop-color="#171009"/></linearGradient>';
+    d += '<radialGradient id="robberSash" cx="0.34" cy="0.2" r="1">' +
+      '<stop offset="0" stop-color="#e05260"/><stop offset="0.55" stop-color="#a82336"/>' +
+      '<stop offset="1" stop-color="#64101f"/></radialGradient>';
     d += '<filter id="robberDropShadow" x="-70%" y="-50%" width="240%" height="230%">' +
       '<feDropShadow dx="2.6" dy="4.6" stdDeviation="2.4" flood-color="#000000" flood-opacity="0.62"/></filter>';
     d += '<radialGradient id="oceanGrad" cx="0.5" cy="0.42" r="0.85">' +
@@ -6651,6 +6795,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var p = activePlayer();
     var defs = "<defs>" + terrainDefs();
     var hexLayer = "";
+    var tokenLayer = ""; // number tokens + labels: ABOVE robber, never masked
     var portLayer = "";
     var edgeLayer = "";
     var vertexLayer = "";
@@ -6690,26 +6835,24 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         for (var pd = 0; pd < pips; pd++) {
           pipDots += '<circle cx="' + (tx + (pd - (pips - 1) / 2) * 4.4) + '" cy="' + (ty + 10) + '" r="1.4" fill="' + (isHot ? "#a83226" : "#5d4c2e") + '"/>';
         }
-        hexLayer += '<circle cx="' + tx + '" cy="' + (ty + 2.4) + '" r="16.5" fill="rgba(24,26,20,0.45)"/>';
-        hexLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="16.5" fill="url(#tokenGrad)" stroke="#2e2a20" stroke-width="2" class="' + glowCls + '"/>';
-        hexLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="13.4" fill="none" stroke="rgba(122,92,42,0.65)" stroke-width="1"/>';
-        hexLayer += '<text class="tile-number" x="' + tx + '" y="' + (ty - 2.5) + '" text-anchor="middle" font-size="' + (h.number > 9 ? 15 : 17) + '" font-weight="800" fill="' + (isHot ? "#a83226" : "#241f16") + '">' + h.number + '</text>';
-        hexLayer += pipDots;
-        // Robber tile: no strikethrough over the number — token stays
-        // fully readable; blocked state is shown by the 3D robber,
-        // its BLOCKED ribbon and pulsing border.
+        tokenLayer += '<circle cx="' + tx + '" cy="' + (ty + 2.4) + '" r="16.5" fill="rgba(24,26,20,0.45)"/>';
+        tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="16.5" fill="url(#tokenGrad)" stroke="#2e2a20" stroke-width="2" class="' + glowCls + '"/>';
+        tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="13.4" fill="none" stroke="rgba(122,92,42,0.65)" stroke-width="1"/>';
+        tokenLayer += '<text class="tile-number" x="' + tx + '" y="' + (ty - 2.5) + '" text-anchor="middle" font-size="' + (h.number > 9 ? 15 : 17) + '" font-weight="800" fill="' + (isHot ? "#a83226" : "#241f16") + '">' + h.number + '</text>';
+        tokenLayer += pipDots;
+        // CRITICAL: token is drawn in tokenLayer ABOVE the robber
+        // (see assembly order) — robber can never mask the number.
+        // No strikethrough/tint either.
       } else {
-        hexLayer += '<circle cx="' + tx + '" cy="' + (ty + 2.2) + '" r="14.5" fill="rgba(24,26,20,0.40)"/>';
-        hexLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="14.5" fill="url(#tokenGrad)" stroke="#2e2a20" stroke-width="1.8"/>';
-        hexLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="11.6" fill="none" stroke="rgba(122,92,42,0.65)" stroke-width="1"/>';
-        hexLayer += '<path d="M' + (tx - 7.5) + ' ' + (ty + 4) + ' Q' + tx + ' ' + (ty - 5) + ' ' + (tx + 7.5) + ' ' + (ty + 4) + '" fill="none" stroke="#7a5c2a" stroke-width="1.8" stroke-linecap="round"/>';
-        if (isRobber) {
-        }
+        tokenLayer += '<circle cx="' + tx + '" cy="' + (ty + 2.2) + '" r="14.5" fill="rgba(24,26,20,0.40)"/>';
+        tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="14.5" fill="url(#tokenGrad)" stroke="#2e2a20" stroke-width="1.8"/>';
+        tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="11.6" fill="none" stroke="rgba(122,92,42,0.65)" stroke-width="1"/>';
+        tokenLayer += '<path d="M' + (tx - 7.5) + ' ' + (ty + 4) + ' Q' + tx + ' ' + (ty - 5) + ' ' + (tx + 7.5) + ' ' + (ty + 4) + '" fill="none" stroke="#7a5c2a" stroke-width="1.8" stroke-linecap="round"/>';
       }
       var labelW = Math.min(80, Math.max(52, tileLabel.length * 5.6 + 20));
       var lst = TERRAIN_STYLE[h.terrain] || TERRAIN_STYLE.wood;
-      hexLayer += '<rect x="' + (h.x - labelW / 2) + '" y="' + (h.y + 29.5) + '" width="' + labelW + '" height="16" rx="8" fill="' + lst.labelBg + '" stroke="' + lst.labelStroke + '" stroke-width="1.4"/>';
-      hexLayer += '<text class="tile-label" x="' + (h.x + 0.3) + '" y="' + (h.y + 37.5) + '" text-anchor="middle" font-size="8.5" font-weight="800" fill="' + lst.labelText + '">' + tileLabel + '</text>';
+      tokenLayer += '<rect x="' + (h.x - labelW / 2) + '" y="' + (h.y + 29.5) + '" width="' + labelW + '" height="16" rx="8" fill="' + lst.labelBg + '" stroke="' + lst.labelStroke + '" stroke-width="1.4"/>';
+      tokenLayer += '<text class="tile-label" x="' + (h.x + 0.3) + '" y="' + (h.y + 37.5) + '" text-anchor="middle" font-size="8.5" font-weight="800" fill="' + lst.labelText + '">' + tileLabel + '</text>';
       hexLayer += '</g>';
     }
     defs += "</defs>";
@@ -6771,12 +6914,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var isTarget = validV.indexOf(vi) !== -1;
       if (v.owner !== null) {
         var vc = colorHex(getPlayer(v.owner).color);
-        if (v.building === "city") {
-          vertexLayer += '<rect x="' + (v.x - 10) + '" y="' + (v.y - 10) + '" width="20" height="20" rx="3" fill="' + vc + '" stroke="#0b1622" stroke-width="2.5"/>';
-          vertexLayer += '<circle cx="' + v.x + '" cy="' + v.y + '" r="3.5" fill="' + colorText(getPlayer(v.owner).color) + '"/>';
-        } else {
-          vertexLayer += '<polygon points="' + v.x + ',' + (v.y - 11) + ' ' + (v.x + 10) + ',' + (v.y - 2) + ' ' + (v.x + 8) + ',' + (v.y + 9) + ' ' + (v.x - 8) + ',' + (v.y + 9) + ' ' + (v.x - 10) + ',' + (v.y - 2) + '" fill="' + vc + '" stroke="#0b1622" stroke-width="2.3"/>';
-        }
+        // Isometric 3D pieces in player colour (house / keep).
+        vertexLayer += (v.building === "city") ? citySvg(v.x, v.y, vc) : settlementSvg(v.x, v.y, vc);
         if (isTarget) {
           vertexLayer += '<circle class="vertex-pulse" cx="' + v.x + '" cy="' + v.y + '" r="15" fill="rgba(52,211,153,0.28)" stroke="#34d399" stroke-width="3" pointer-events="none"/>';
           hitLayer += '<circle class="vertex-hit" data-vertex="' + vi + '" cx="' + v.x + '" cy="' + v.y + '" r="23" fill="rgba(52,211,153,0.001)"/>';
@@ -6787,81 +6926,108 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
     }
 
-    // Robber: original Sukuna-inspired cursed-king 3D icon, centered
-    // in the hex — spiky pink hair, black facial markings, red eyes,
-    // sinister grin, dark kimono. Strong layered ground shadow +
-    // SVG drop shadow + plinth give it depth in the tile; BLOCKED
-    // ribbon across the plinth. Number token top-left, accent badge
-    // top-right and terrain label below stay clear (hair left edge
-    // x>=-13 above y=-14, right edge x<=21, ribbon bottom y=29.1
-    // above the label at y=29.5). pointer-events none via #robberToken.
+    // Robber: chibi Sukuna-style figure (per user reference icon) —
+    // big head, spiky pink hair, facial markings, grumpy face, BOTH
+    // arms raised hands-up, kimono wrap + sash, 3D clay shading,
+    // strong ground + drop shadow, BLOCKED ribbon.
+    // CRITICAL RULE: never mask the number on the tile. Two defences:
+    // (1) figure is offset right (rx = hex.x + 9) and sized so every
+    //     part clears the number token (centre hex.x-27, hex.y-28,
+    //     r16.5): leftmost hair (-9,-24 rel hex) is 18.4 from token
+    //     centre, left hand centre (-7.5,-13) is 24.6 away (r4.3),
+    //     left fingertip clears token even at bob peak,
+    //     head/body left edges x>=-6.5; accent badge (hex.x+35,
+    //     hex.y-33, r12.5) clears right hair/hand; BLOCKED ribbon
+    //     bottom y=28.2 rel hex, above terrain label top y=29.5.
+    // (2) number tokens + labels render in tokenLayer ABOVE this
+    //     layer (see assembly order), so even the hop/bob animation
+    //     can never cover the number. pointer-events none.
     var rh = b.hexes[b.robberHex];
-    var rx = rh.x, ry = rh.y - 1;
+    var rx = rh.x + 9, ry = rh.y;
     var robberLayer =
       '<g id="robberToken" class="' + (ui.robberHop ? "hopping" : "") + '" style="transform:translate(' + rx + 'px,' + ry + 'px)">' +
         '<circle class="shockwave ' + (ui.robberHop ? "boom" : "") + '" cx="0" cy="8" r="12"/>' +
         // Strong ground shadow: wide soft pool + dense core, offset
         // down-right away from the upper-left light. Counter-phase
         // shrink/fade while the figure bobs (see .robber-shadow).
-        '<ellipse class="robber-aura" cx="0" cy="24" rx="27" ry="8" fill="rgba(220,60,45,0.32)"/>' +
-        '<ellipse class="robber-shadow" cx="3" cy="25.6" rx="24" ry="6.6" fill="rgba(2,5,9,0.42)"/>' +
-        '<ellipse class="robber-shadow" cx="2.4" cy="25" rx="18.5" ry="5.4" fill="rgba(2,5,9,0.58)"/>' +
-        '<ellipse class="robber-shadow" cx="1.8" cy="24.4" rx="13" ry="4" fill="rgba(0,0,0,0.66)"/>' +
+        '<ellipse class="robber-aura" cx="0" cy="23" rx="26" ry="7.6" fill="rgba(220,60,45,0.32)"/>' +
+        '<ellipse class="robber-shadow" cx="3" cy="24.6" rx="23" ry="6.4" fill="rgba(2,5,9,0.42)"/>' +
+        '<ellipse class="robber-shadow" cx="2.4" cy="24" rx="17.5" ry="5.2" fill="rgba(2,5,9,0.58)"/>' +
+        '<ellipse class="robber-shadow" cx="1.8" cy="23.4" rx="12.5" ry="3.9" fill="rgba(0,0,0,0.66)"/>' +
         '<g class="robber-inner"><g class="robber-bob" filter="url(#robberDropShadow)">' +
-          // Plinth the figure stands on.
-          '<path d="M-18,14.5 L18,14.5 L15,21.5 Q0,25.5 -15,21.5 Z" fill="url(#robberBase)" stroke="#0d0805" stroke-width="1.5"/>' +
-          '<ellipse cx="0" cy="14.5" rx="18" ry="4.6" fill="#6d5540" stroke="#0d0805" stroke-width="1.2"/>' +
-          '<ellipse cx="-3" cy="13.6" rx="10" ry="2.4" fill="rgba(255,226,190,0.35)"/>' +
-          // Dark kimono torso: broad shoulders, tapered waist,
-          // right-side shade + left rim light for volume.
-          '<path d="M-19,16 Q-20,5 -13,1.5 L-5,-1.5 L5,-1.5 L13,1.5 Q20,5 19,16 Q0,19.5 -19,16 Z" ' +
-            'fill="url(#robberKimono)" stroke="#05080f" stroke-width="1.7" stroke-linejoin="round"/>' +
-          '<path d="M5,-1.5 L13,1.5 Q20,5 19,16 Q10,18 4,18.2 Q9,8 5,-1.5 Z" fill="rgba(0,0,0,0.38)"/>' +
-          '<path d="M-19,16 Q-20,5 -13,1.5 L-10,0 Q-15,7 -14.5,16.4 Q-17,16.2 -19,16 Z" fill="rgba(190,214,255,0.20)"/>' +
-          // Kimono collar: pale inner V over a crimson under-layer.
-          '<path d="M-7,-1.8 L0,8.5 L7,-1.8 L4.6,-2.6 L0,4.6 L-4.6,-2.6 Z" fill="#e8ddc8" stroke="#05080f" stroke-width="1.1" stroke-linejoin="round"/>' +
-          '<path d="M-4.6,-2.6 L0,4.6 L4.6,-2.6 L2.8,-3.2 L0,1.6 L-2.8,-3.2 Z" fill="#8e2432"/>' +
-          '<path d="M-13,10.5 Q0,13 13,10.5 L13.6,14.6 Q0,17.4 -13.6,14.6 Z" fill="#5e1622" stroke="#05080f" stroke-width="1"/>' +
-          // Clawed hand raised at the chest.
-          '<path d="M9.5,12.5 q5.5,-1 6.8,-5.4 l1.8,1.4 q-1,5.8 -6.4,7.4 Z" fill="url(#robberSkin)" stroke="#4a2c18" stroke-width="1.1"/>' +
-          '<path d="M15.2,7.6 l2.6,-2.2 M16.3,9.6 l3,-1.2 M16.6,11.6 l3.1,-0.2" stroke="#3a2113" stroke-width="1.5" stroke-linecap="round"/>' +
-          // Neck + face (angular jaw), shaded right side.
-          '<path d="M-4.4,-4.5 L4.4,-4.5 L3.6,0.5 Q0,2 -3.6,0.5 Z" fill="#c98a5c"/>' +
-          '<path d="M-10.5,-19 Q-11,-6 -6.5,-1.2 Q-2.5,2.2 0,2.4 Q2.5,2.2 6.5,-1.2 Q11,-6 10.5,-19 ' +
-            'Q5,-22.5 0,-22.5 Q-5,-22.5 -10.5,-19 Z" fill="url(#robberSkin)" stroke="#4a2c18" stroke-width="1.5" stroke-linejoin="round"/>' +
-          '<path d="M4,-22 Q10.5,-20 10.5,-19 Q11,-6 6.5,-1.2 Q3.5,1.6 1.2,2.3 Q6,-8 4,-22 Z" fill="rgba(122,62,30,0.30)"/>' +
-          '<ellipse cx="-5.5" cy="-13" rx="3.4" ry="5.5" transform="rotate(-14 -5.5 -13)" fill="rgba(255,240,220,0.45)"/>' +
-          // Spiky pink hair: swept-back spikes + jagged fringe.
-          '<path d="M-11,-15 L-10,-24 L-8,-20.5 L-8.5,-29.5 L-3.5,-23 L-1,-31.5 L2.5,-23.5 L7,-30 L8,-21.5 ' +
-            'L13,-26 L12,-16.5 L14,-18.5 L12.5,-10 L9.5,-15.5 L6,-11.5 L2.5,-16 L-1,-11.8 L-4.5,-16.2 ' +
-            'L-8,-12 L-10.5,-16.5 L-12.5,-10.5 Z" fill="url(#robberHair)" stroke="#6e2347" stroke-width="1.5" stroke-linejoin="round"/>' +
-          '<path d="M-8.5,-29.5 L-3.5,-23 L-1,-31.5 L2.5,-23.5 L7,-30 L8,-21.5 L3,-19 L-3,-19.5 L-7,-21 Z" fill="rgba(255,225,238,0.55)"/>' +
-          '<path d="M8,-21.5 L13,-26 L12,-16.5 L14,-18.5 L12.5,-10 L9.5,-15.5 Z" fill="rgba(110,35,71,0.35)"/>' +
-          // Black facial markings: forehead band + centre mark,
-          // cheek/jaw strokes, nose bridge.
-          '<path d="M-9.8,-15.8 Q0,-18.6 9.8,-15.8 L9.4,-13.2 Q0,-15.8 -9.4,-13.2 Z" fill="#17121c"/>' +
-          '<path d="M0,-17.8 l2.1,2.6 -2.1,2.6 -2.1,-2.6 Z" fill="#17121c"/>' +
-          '<path d="M-10,-8.5 q3.4,1.2 4.6,4 M10,-8.5 q-3.4,1.2 -4.6,4" fill="none" stroke="#17121c" stroke-width="1.7" stroke-linecap="round"/>' +
-          '<path d="M-8.6,-3.4 q2.6,2.8 5.8,3.4 M8.6,-3.4 q-2.6,2.8 -5.8,3.4" fill="none" stroke="#17121c" stroke-width="1.5" stroke-linecap="round"/>' +
-          '<path d="M0,-10.5 L0,-5.8" stroke="#17121c" stroke-width="1.4" stroke-linecap="round"/>' +
-          // Angled brows, glowing red eyes (extra pair of marks
-          // beneath), sinister toothy grin.
-          '<path d="M-8.8,-11.8 L-2.6,-10.2 M8.8,-11.8 L2.6,-10.2" stroke="#2a1420" stroke-width="2" stroke-linecap="round"/>' +
-          '<ellipse cx="-5.4" cy="-8.6" rx="2.5" ry="1.7" fill="#fff4e6"/>' +
-          '<ellipse cx="5.4" cy="-8.6" rx="2.5" ry="1.7" fill="#fff4e6"/>' +
-          '<circle cx="-5.4" cy="-8.6" r="1.45" fill="#d81f36"/>' +
-          '<circle cx="5.4" cy="-8.6" r="1.45" fill="#d81f36"/>' +
-          '<circle cx="-5.4" cy="-8.6" r="0.62" fill="#16060a"/>' +
-          '<circle cx="5.4" cy="-8.6" r="0.62" fill="#16060a"/>' +
-          '<circle cx="-5.9" cy="-9.2" r="0.42" fill="#ffffff"/>' +
-          '<circle cx="4.9" cy="-9.2" r="0.42" fill="#ffffff"/>' +
-          '<path d="M-7.6,-5.9 q2.2,1.1 4.4,0 M3.2,-5.9 q2.2,1.1 4.4,0" fill="none" stroke="#17121c" stroke-width="1.2" stroke-linecap="round"/>' +
-          '<path d="M-6.8,-3.2 Q0,1.8 6.8,-3.2 Q5.4,2.6 0,3 Q-5.4,2.6 -6.8,-3.2 Z" fill="#4d1018" stroke="#2a0a10" stroke-width="1.2" stroke-linejoin="round"/>' +
-          '<path d="M-6,-2.7 L-4.4,-0.4 L-3,-2.2 L-1.4,0.2 L0,-2.4 L1.4,0.2 L3,-2.2 L4.4,-0.4 L6,-2.7 ' +
-            'Q0,0.8 -6,-2.7 Z" fill="#fff8ec"/>' +
+          // Plinth the chibi stands on.
+          '<path d="M-17,13.5 L17,13.5 L14.5,20.5 Q0,24 -14.5,20.5 Z" fill="url(#robberBase)" stroke="#0d0805" stroke-width="1.5" stroke-linejoin="round"/>' +
+          '<ellipse cx="0" cy="13.5" rx="17" ry="4.4" fill="#6d5540" stroke="#0d0805" stroke-width="1.2"/>' +
+          '<ellipse cx="-3" cy="12.7" rx="9.5" ry="2.2" fill="rgba(255,226,190,0.35)"/>' +
+          // Raised arms: wide kimono sleeves angled up/out, cream
+          // cuffs, hands up beside the big head (drawn behind body).
+          '<path d="M-8,4 Q-16,-1 -19.5,-9 L-13.5,-12.5 Q-10,-5 -5.5,0.5 Z" fill="url(#robberKimono)" stroke="#05080f" stroke-width="1.6" stroke-linejoin="round"/>' +
+          '<path d="M8,4 Q16,-1 19.5,-9 L13.5,-12.5 Q10,-5 5.5,0.5 Z" fill="url(#robberKimono)" stroke="#05080f" stroke-width="1.6" stroke-linejoin="round"/>' +
+          '<path d="M-19.5,-9 L-13.5,-12.5 L-12,-9.5 L-17.5,-6.2 Z" fill="#e8ddc8" stroke="#05080f" stroke-width="1.1" stroke-linejoin="round"/>' +
+          '<path d="M19.5,-9 L13.5,-12.5 L12,-9.5 L17.5,-6.2 Z" fill="#e8ddc8" stroke="#05080f" stroke-width="1.1" stroke-linejoin="round"/>' +
+          '<path d="M-16,-3 Q-13,-6 -11,-10" fill="none" stroke="rgba(190,214,255,0.35)" stroke-width="2" stroke-linecap="round"/>' +
+          '<path d="M16,-3 Q13,-6 11,-10" fill="none" stroke="rgba(0,0,0,0.4)" stroke-width="2" stroke-linecap="round"/>' +
+          // Small chibi body: kimono wrap, diagonal seam, sash + knot.
+          '<path d="M-13,17.5 Q-14.5,6 -10,0.5 L10,0.5 Q14.5,6 13,17.5 Q0,20.5 -13,17.5 Z" fill="url(#robberKimono)" stroke="#05080f" stroke-width="1.7" stroke-linejoin="round"/>' +
+          '<path d="M5,0.5 L10,0.5 Q14.5,6 13,17.5 Q8,19 3.5,19.2 Q8,9 5,0.5 Z" fill="rgba(0,0,0,0.38)"/>' +
+          '<path d="M-13,17.5 Q-14.5,6 -10,0.5 L-7.5,0.5 Q-11,8 -10.5,18 Q-12,17.8 -13,17.5 Z" fill="rgba(190,214,255,0.20)"/>' +
+          '<path d="M-7,-0.5 L0,7.5 L7,-0.5 L4.4,-1.4 L0,4 L-4.4,-1.4 Z" fill="#e8ddc8" stroke="#05080f" stroke-width="1.1" stroke-linejoin="round"/>' +
+          '<path d="M-4.4,-1.4 L0,4 L4.4,-1.4 L2.6,-2 L0,1.2 L-2.6,-2 Z" fill="#8e2432"/>' +
+          '<path d="M-8,1.5 L9,12.5" stroke="rgba(232,221,200,0.55)" stroke-width="1.6" stroke-linecap="round"/>' +
+          '<path d="M-13.2,11 Q0,13.4 13.2,11 L13.4,15.4 Q0,18 -13.4,15.4 Z" fill="url(#robberSash)" stroke="#2a050c" stroke-width="1.1" stroke-linejoin="round"/>' +
+          '<circle cx="0" cy="13.6" r="2.7" fill="url(#robberSash)" stroke="#2a050c" stroke-width="1.1"/>' +
+          '<path d="M-1.8,15.6 L-3.4,19 L-0.6,18.4 M1.8,15.6 L3.4,19 L0.6,18.4" fill="#a82336" stroke="#2a050c" stroke-width="1" stroke-linejoin="round"/>' +
+          '<ellipse cx="-5.5" cy="18.6" rx="3.6" ry="1.7" fill="#14100d" stroke="#05080f" stroke-width="0.9"/>' +
+          '<ellipse cx="5.5" cy="18.6" rx="3.6" ry="1.7" fill="#14100d" stroke="#05080f" stroke-width="0.9"/>' +
+          // Hands up: round clay palms + finger bumps + nails.
+          '<g fill="url(#robberSkin)" stroke="#4a2c18" stroke-width="1.2">' +
+            '<circle cx="-19.5" cy="-15.5" r="2.1"/><circle cx="-16.5" cy="-17.2" r="2.3"/><circle cx="-13.5" cy="-15.5" r="2.1"/>' +
+            '<circle cx="-16.5" cy="-13" r="4.3"/>' +
+            '<circle cx="13.5" cy="-15.5" r="2.1"/><circle cx="16.5" cy="-17.2" r="2.3"/><circle cx="19.5" cy="-15.5" r="2.1"/>' +
+            '<circle cx="16.5" cy="-13" r="4.3"/></g>' +
+          '<path d="M-18.5,-12.2 q2,1.6 4,0 M14.5,-12.2 q2,1.6 4,0" fill="none" stroke="rgba(122,62,30,0.55)" stroke-width="1.1" stroke-linecap="round"/>' +
+          '<ellipse cx="-17.9" cy="-14.6" rx="1.5" ry="2.1" transform="rotate(-18 -17.9 -14.6)" fill="rgba(255,240,220,0.55)"/>' +
+          '<ellipse cx="15.1" cy="-14.6" rx="1.5" ry="2.1" transform="rotate(-18 15.1 -14.6)" fill="rgba(255,240,220,0.4)"/>' +
+          // BIG chibi head: round face, ears, clay highlight + shade.
+          '<circle cx="-15" cy="-10.5" r="3.6" fill="url(#robberSkin)" stroke="#4a2c18" stroke-width="1.3"/>' +
+          '<circle cx="15" cy="-10.5" r="3.6" fill="url(#robberSkin)" stroke="#4a2c18" stroke-width="1.3"/>' +
+          '<ellipse cx="0" cy="-12" rx="15.5" ry="13.2" fill="url(#robberSkin)" stroke="#4a2c18" stroke-width="1.6"/>' +
+          '<path d="M6,-24.6 Q15.4,-21 15.5,-12 Q15.4,-2 7,0.4 Q12,-11 6,-24.6 Z" fill="rgba(122,62,30,0.28)"/>' +
+          '<ellipse cx="-7" cy="-17" rx="4.2" ry="6.4" transform="rotate(-16 -7 -17)" fill="rgba(255,240,220,0.5)"/>' +
+          '<ellipse cx="-9.5" cy="-5.5" rx="3.4" ry="2" fill="rgba(232,120,130,0.4)"/>' +
+          '<ellipse cx="9.5" cy="-5.5" rx="3.4" ry="2" fill="rgba(232,120,130,0.32)"/>' +
+          // Spiky pink hair mass with jagged fringe (clay spikes).
+          '<path d="M-15.5,-13 L-18,-24 L-12,-20.5 L-13,-31 L-6,-23.5 L-3,-34 L2,-24.5 L7,-33 L10,-23.5 ' +
+            'L16,-28.5 L14.5,-19 L16.5,-21 L15,-12 L11,-17.5 L7,-13 L3,-18 L-1,-13.2 L-5,-18.2 ' +
+            'L-9,-13.5 L-12.5,-18 L-14,-12.5 Z" fill="url(#robberHair)" stroke="#6e2347" stroke-width="1.6" stroke-linejoin="round"/>' +
+          '<path d="M-13,-31 L-6,-23.5 L-3,-34 L2,-24.5 L7,-33 L10,-23.5 L3,-20.5 L-4,-20.8 L-9,-22.5 Z" fill="rgba(255,225,238,0.55)"/>' +
+          '<path d="M10,-23.5 L16,-28.5 L14.5,-19 L16.5,-21 L15,-12 L11,-17.5 Z" fill="rgba(110,35,71,0.35)"/>' +
+          '<ellipse cx="-6" cy="-26" rx="4.6" ry="2.2" transform="rotate(-24 -6 -26)" fill="rgba(255,255,255,0.5)"/>' +
+          // Black facial markings: forehead band + centre diamond,
+          // cheek/jaw strokes, nose bridge, under-eye marks.
+          '<path d="M-12.5,-14.6 Q0,-17.8 12.5,-14.6 L12,-11.8 Q0,-14.8 -12,-11.8 Z" fill="#17121c"/>' +
+          '<path d="M0,-16.6 l2.4,2.9 -2.4,2.9 -2.4,-2.9 Z" fill="#17121c"/>' +
+          '<path d="M-13.6,-7.5 q4,1.4 5.6,4.6 M13.6,-7.5 q-4,1.4 -5.6,4.6" fill="none" stroke="#17121c" stroke-width="1.8" stroke-linecap="round"/>' +
+          '<path d="M-11.5,-1.8 q3.2,3 6.8,3.6 M11.5,-1.8 q-3.2,3 -6.8,3.6" fill="none" stroke="#17121c" stroke-width="1.5" stroke-linecap="round"/>' +
+          '<path d="M0,-9.5 L0,-5.6" stroke="#17121c" stroke-width="1.4" stroke-linecap="round"/>' +
+          // Grumpy: thick brows slanted down-in, half-lidded red
+          // eyes, gritted-teeth frown.
+          '<path d="M-11,-11.6 L-3,-9.4 M11,-11.6 L3,-9.4" stroke="#2a1420" stroke-width="2.6" stroke-linecap="round"/>' +
+          '<ellipse cx="-6.6" cy="-7.6" rx="3" ry="2.1" fill="#fff4e6"/>' +
+          '<ellipse cx="6.6" cy="-7.6" rx="3" ry="2.1" fill="#fff4e6"/>' +
+          '<circle cx="-6.6" cy="-7.4" r="1.7" fill="#d81f36"/>' +
+          '<circle cx="6.6" cy="-7.4" r="1.7" fill="#d81f36"/>' +
+          '<circle cx="-6.6" cy="-7.4" r="0.72" fill="#16060a"/>' +
+          '<circle cx="6.6" cy="-7.4" r="0.72" fill="#16060a"/>' +
+          '<circle cx="-7.2" cy="-8.1" r="0.5" fill="#ffffff"/>' +
+          '<circle cx="6" cy="-8.1" r="0.5" fill="#ffffff"/>' +
+          '<path d="M-9.6,-8.8 Q-6.6,-10 -3.6,-8.8 M3.6,-8.8 Q6.6,-10 9.6,-8.8" fill="none" stroke="#2a1420" stroke-width="1.7" stroke-linecap="round"/>' +
+          '<path d="M-9.4,-4.9 q2.8,1.3 5.6,0 M3.8,-4.9 q2.8,1.3 5.6,0" fill="none" stroke="#17121c" stroke-width="1.2" stroke-linecap="round"/>' +
+          '<path d="M-5.6,-3.4 Q0,-5.4 5.6,-3.4 L4.9,0.6 Q0,2 -4.9,0.6 Z" fill="#fff8ec" stroke="#2a0a10" stroke-width="1.3" stroke-linejoin="round"/>' +
+          '<path d="M-5.2,-1.6 Q0,-3.2 5.2,-1.6 M-2.6,-4 L-2.4,1.2 M0,-4.4 L0,1.7 M2.6,-4 L2.4,1.2" fill="none" stroke="#8a6a55" stroke-width="0.9"/>' +
         '</g></g>' +
-        '<rect x="-24" y="20.5" width="48" height="8.6" rx="4.3" fill="rgba(122,38,30,0.97)" stroke="rgba(255,240,224,0.85)" stroke-width="1"/>' +
-        '<text x="0.4" y="24.9" text-anchor="middle" dominant-baseline="central" font-size="6.6" font-weight="800" letter-spacing="0.9" fill="#fff6ea">BLOCKED</text>' +
+        '<rect x="-24" y="19.8" width="48" height="8.4" rx="4.2" fill="rgba(122,38,30,0.97)" stroke="rgba(255,240,224,0.85)" stroke-width="1"/>' +
+        '<text x="0.4" y="24.1" text-anchor="middle" dominant-baseline="central" font-size="6.6" font-weight="800" letter-spacing="0.9" fill="#fff6ea">BLOCKED</text>' +
       '</g>';
 
     // Last-event highlight: where the robber/build just landed.
@@ -6895,10 +7061,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         var pvv = b.vertices[pv.id];
         previewLayer += '<circle class="confirm-preview-ring" cx="' + pvv.x + '" cy="' + pvv.y +
           '" r="21" fill="rgba(245,185,66,0.30)" stroke="#f5b942" stroke-width="3.5" stroke-dasharray="6 4" pointer-events="none"/>' +
-          '<polygon points="' + pvv.x + "," + (pvv.y - 11) + " " + (pvv.x + 10) + "," + (pvv.y - 2) +
-          " " + (pvv.x + 8) + "," + (pvv.y + 9) + " " + (pvv.x - 8) + "," + (pvv.y + 9) +
-          " " + (pvv.x - 10) + "," + (pvv.y - 2) + '" fill="' + pc +
-          '" fill-opacity="0.75" stroke="#fff" stroke-width="2" pointer-events="none"/>';
+          '<g opacity="0.82">' + settlementSvg(pvv.x, pvv.y, pc) + '</g>';
       } else if (pv.kind === "edge" && b.edges[pv.id]) {
         var pe = b.edges[pv.id];
         var pa = b.vertices[pe.v1], pb2 = b.vertices[pe.v2];
@@ -6920,8 +7083,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       '<rect x="0" y="0" width="600" height="580" fill="url(#oceanWaves)"/>' +
       '<ellipse cx="300" cy="296" rx="272" ry="258" fill="rgba(205,188,150,0.26)"/>' +
       '<ellipse cx="300" cy="292" rx="258" ry="244" fill="rgba(210,195,160,0.16)"/>';
-    svg.innerHTML = defs + oceanLayer + hexLayer + portLayer + edgeLayer + vertexLayer +
-      hitLayer + eventLayer + previewLayer + robberLayer;
+    // Layer order: robber BELOW tokenLayer — number tokens + terrain
+    // labels always render on top of the robber, never masked by it.
+    // Settlements/cities and invisible hit targets stay above tokens.
+    svg.innerHTML = defs + oceanLayer + hexLayer + portLayer + edgeLayer +
+      eventLayer + previewLayer + robberLayer +
+      '<g pointer-events="none">' + tokenLayer + '</g>' +
+      vertexLayer + hitLayer;
   }
 
   /* ---------- Rendering: Player Summary Drawer ---------- */
