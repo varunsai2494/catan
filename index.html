@@ -257,6 +257,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .edge-hit { cursor: pointer; pointer-events: stroke; }
 .vertex-hit { pointer-events: all; }
 .edge-pulse { animation: buildPulse 1.1s ease-in-out infinite; }
+/* Road motif: zig-zag connected by solid dots (board + UI icons) */
+.road-icon { display: inline-block; vertical-align: -2px; flex: none; }
+.sb-stat .road-icon, .mini-badge .road-icon { vertical-align: -1px; }
 .vertex-hit { cursor: pointer; }
 .vertex-pulse { animation: buildPulse 1.1s ease-in-out infinite; }
 @keyframes buildPulse { 0%,100% { opacity: 0.95; } 50% { opacity: 0.4; } }
@@ -837,7 +840,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v29"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v30"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -927,6 +930,54 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function colorText(cid) {
     for (var i = 0; i < COLORS.length; i++) if (COLORS[i].id === cid) return COLORS[i].text;
     return "#fff";
+  }
+  /* Road style: a zig-zag connected by solid dots. Board roads are inset
+     from both vertices so settlements/cities stay unobscured; the same
+     motif is the UI road icon (build button, longest-road chip, badges). */
+  function roadZigzagPoints(x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1;
+    var len = Math.sqrt(dx * dx + dy * dy) || 1;
+    var px = -dy / len, py = dx / len; // unit perpendicular
+    var ts = [0.15, 0.29, 0.43, 0.57, 0.71, 0.85];
+    var offs = [0, 5.2, -5.2, 5.2, -5.2, 0];
+    var pts = [];
+    for (var i = 0; i < ts.length; i++) {
+      pts.push({
+        x: x1 + dx * ts[i] + px * offs[i],
+        y: y1 + dy * ts[i] + py * offs[i]
+      });
+    }
+    return pts;
+  }
+  function roadZigzagSvg(x1, y1, x2, y2, col, opts) {
+    opts = opts || {};
+    var pts = roadZigzagPoints(x1, y1, x2, y2);
+    var line = pts.map(function (q) { return q.x.toFixed(1) + "," + q.y.toFixed(1); }).join(" ");
+    var out = "";
+    if (opts.underlay !== false) {
+      out += '<polyline points="' + line + '" fill="none" stroke="' + (opts.underlay || "#0b1622") +
+        '" stroke-width="' + (opts.underWidth || 7.5) + '" stroke-linejoin="round" stroke-linecap="round" pointer-events="none"/>';
+    }
+    out += '<polyline class="' + (opts.cls || "road-zigzag") + '" points="' + line + '" fill="none" stroke="' + col +
+      '" stroke-width="' + (opts.width || 4) + '" stroke-linejoin="round" stroke-linecap="round" pointer-events="none"' +
+      (opts.opacity ? ' opacity="' + opts.opacity + '"' : "") + '/>';
+    for (var i = 0; i < pts.length; i++) {
+      out += '<circle class="road-dot" cx="' + pts[i].x.toFixed(1) + '" cy="' + pts[i].y.toFixed(1) +
+        '" r="' + (opts.dotR || 3.5) + '" fill="' + col + '" stroke="#0b1622" stroke-width="1.3" pointer-events="none"/>';
+    }
+    return out;
+  }
+  function roadIcon(col, w) {
+    col = col || "#f5b942"; w = w || 22;
+    var h = Math.round(w * 0.55);
+    return '<svg class="road-icon" width="' + w + '" height="' + h + '" viewBox="0 0 24 13" aria-hidden="true">' +
+      '<polyline points="2,9 6.5,3.5 11,9.5 15.5,3.5 20,9" fill="none" stroke="' + col +
+      '" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>' +
+      '<circle cx="2" cy="9" r="2.1" fill="' + col + '"/>' +
+      '<circle cx="6.5" cy="3.5" r="2.1" fill="' + col + '"/>' +
+      '<circle cx="11" cy="9.5" r="2.1" fill="' + col + '"/>' +
+      '<circle cx="15.5" cy="3.5" r="2.1" fill="' + col + '"/>' +
+      '<circle cx="20" cy="9" r="2.1" fill="' + col + '"/></svg>';
   }
   function formatBundle(bundle) {
     var parts = [];
@@ -4182,7 +4233,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (state.freeRoadsLeft <= 0) {
       if (ui.buildMode !== "road") {
         return hasCost(p.resources, BUILD_COSTS.road)
-          ? "Tap 🛣 Road in your hand first, then a glowing green edge."
+          ? "Tap Road in your hand first, then a glowing green edge."
           : "Road costs 1 🪵 Wood + 1 🧱 Brick — you still need " +
             missingCostText(p, BUILD_COSTS.road) + ".";
       }
@@ -5555,7 +5606,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     // player's dev types or hidden VP (canSeePrivateVP gate).
     var DEV_MINI = [
       ["knight", "⚔", "Knight"], ["vp", "🏆", "Victory Point"],
-      ["road_building", "🛣", "Road Building"],
+      ["road_building", roadIcon("#fde68a", 18), "Road Building"],
       ["year_of_plenty", "🌾", "Year of Plenty"], ["monopoly", "🎩", "Monopoly"]
     ];
     var html = "";
@@ -5585,7 +5636,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         '<span class="sb-stat" title="Resource cards">🃏 <b>' + cards + '</b></span>' +
         '<span class="sb-stat" title="Development cards held">🎴 <b>' + devHeld + '</b></span>' +
         '<span class="sb-stat' + (hasLA ? " held" : "") + '" title="Knights opened' + (hasLA ? " · Largest Army +2" : "") + '">⚔ <b>' + p.knightsPlayed + '</b></span>' +
-        '<span class="sb-stat' + (hasLR ? " held" : "") + '" title="Longest road length' + (hasLR ? " · Longest Road +2" : "") + '">🛣 <b>' + roadLen + '</b></span>' +
+        '<span class="sb-stat' + (hasLR ? " held" : "") + '" title="Longest road length' + (hasLR ? " · Longest Road +2" : "") + '">' + roadIcon(colorHex(p.color), 18) + ' <b>' + roadLen + '</b></span>' +
         '</div>';
       if (mine && (p.devCards || []).length) {
         var counts = {};
@@ -5597,7 +5648,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         if (parts.length) html += '<div class="sb-devtypes">🎴 ' + parts.join(" · ") + '</div>';
       }
       var badges = "";
-      if (hasLR) badges += '<span class="mini-badge">🛣 Longest Road +2</span>';
+      if (hasLR) badges += '<span class="mini-badge">' + roadIcon("#fde68a", 16) + ' Longest Road +2</span>';
       if (hasLA) badges += '<span class="mini-badge">⚔ Largest Army +2</span>';
       if (discardNeed > 0) badges += '<span class="mini-badge red">Discard ' + discardNeed + '</span>';
       if (badges) html += '<div class="sb-badges">' + badges + '</div>';
@@ -6477,13 +6528,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var ev1 = b.vertices[e.v1], ev2 = b.vertices[e.v2];
       if (e.owner !== null) {
         var col = colorHex(getPlayer(e.owner).color);
-        edgeLayer += '<line x1="' + ev1.x + '" y1="' + ev1.y + '" x2="' + ev2.x + '" y2="' + ev2.y + '" stroke="#0b1622" stroke-width="9" stroke-linecap="round"/>';
-        edgeLayer += '<line x1="' + ev1.x + '" y1="' + ev1.y + '" x2="' + ev2.x + '" y2="' + ev2.y + '" stroke="' + col + '" stroke-width="5.5" stroke-linecap="round"/>';
+        edgeLayer += roadZigzagSvg(ev1.x, ev1.y, ev2.x, ev2.y, col);
       } else if (validE.indexOf(ei) !== -1) {
         // Bright, thick highlight + midpoint dot so the target is obvious.
         edgeLayer += '<line x1="' + ev1.x + '" y1="' + ev1.y + '" x2="' + ev2.x + '" y2="' + ev2.y + '" stroke="rgba(220,232,240,0.5)" stroke-width="12" stroke-linecap="round" pointer-events="none"/>';
-        edgeLayer += '<line class="edge-pulse" x1="' + ev1.x + '" y1="' + ev1.y + '" x2="' + ev2.x + '" y2="' + ev2.y + '" stroke="#2f9d78" stroke-width="8.5" stroke-linecap="round" pointer-events="none"/>';
-        edgeLayer += '<circle cx="' + ((ev1.x + ev2.x) / 2) + '" cy="' + ((ev1.y + ev2.y) / 2) + '" r="5" fill="#cfe0d4" stroke="#0e7d5f" stroke-width="2" pointer-events="none"/>';
+        edgeLayer += '<g class="edge-pulse">' + roadZigzagSvg(ev1.x, ev1.y, ev2.x, ev2.y, "#2f9d78",
+          { underlay: "rgba(11,22,34,0.55)", underWidth: 8, width: 4, dotR: 3.6 }) + '</g>';
         // Fat invisible hit line on the TOP layer (settlements/ports/hex
         // art can't intercept the tap), inset from the junctions so
         // neighbouring valid edges don't steal each other's taps.
@@ -6546,9 +6596,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (lev.edgeId !== null && lev.edgeId !== undefined && b.edges[lev.edgeId]) {
         var ee = b.edges[lev.edgeId];
         var ea = b.vertices[ee.v1], eb = b.vertices[ee.v2];
-        eventLayer += '<line class="event-ring" x1="' + ea.x + '" y1="' + ea.y +
-          '" x2="' + eb.x + '" y2="' + eb.y +
-          '" stroke="#f5b942" stroke-width="11" stroke-linecap="round" opacity="0.55" pointer-events="none"/>';
+        eventLayer += '<g class="event-ring" opacity="0.75">' +
+          roadZigzagSvg(ea.x, ea.y, eb.x, eb.y, "#f5b942",
+            { underlay: "rgba(245,185,66,0.35)", underWidth: 11, width: 5, dotR: 4.2 }) + '</g>';
       }
     }
     // Confirmation ghost preview: exactly what will happen, not yet final.
@@ -6570,8 +6620,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         previewLayer += '<line class="confirm-preview-ring" x1="' + pa.x + '" y1="' + pa.y +
           '" x2="' + pb2.x + '" y2="' + pb2.y + '" stroke="#f5b942" stroke-width="13" ' +
           'stroke-linecap="round" opacity="0.65" pointer-events="none"/>' +
-          '<line x1="' + pa.x + '" y1="' + pa.y + '" x2="' + pb2.x + '" y2="' + pb2.y +
-          '" stroke="' + pc + '" stroke-width="5.5" stroke-linecap="round" pointer-events="none"/>';
+          roadZigzagSvg(pa.x, pa.y, pb2.x, pb2.y, pc);
       } else if (pv.kind === "hex" && b.hexes[pv.id]) {
         var ph = b.hexes[pv.id];
         previewLayer += '<circle class="confirm-preview-ring" cx="' + ph.x + '" cy="' + ph.y +
@@ -6634,7 +6683,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         '<div style="font-weight:700;margin:6px 0;">' + esc(p.name) + "'s portfolio is private</div>" +
         '<div style="font-size:13px;color:var(--muted);">🃏 ' + pubCards + ' resource cards · 🎴 ' + pubDev +
         ' dev cards · ⚔ ' + p.knightsPlayed + ' knights<br>🏠 ' + p.settlementsLeft +
-        ' 🏙 ' + p.citiesLeft + ' 🛣 ' + p.roadsLeft + ' pieces left · ' +
+        ' 🏙 ' + p.citiesLeft + ' ' + roadIcon(colorHex(p.color), 18) + ' ' + p.roadsLeft + ' pieces left · ' +
         calcPublicVP(p.id) + ' public VP</div></div>';
       return;
     }
@@ -6759,7 +6808,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var devWhy = formatBundle(BUILD_COSTS.dev) + (canDev ? ""
         : deckCount <= 0 ? " · Deck empty"
         : " · Need " + missingCostText(p, BUILD_COSTS.dev));
-      html += '<button type="button" class="build-btn" data-build="road"' + (canRoad ? "" : " disabled") + '><span class="b-title">🛣 Road (' + p.roadsLeft + ')</span><span class="b-cost">' + esc(roadWhy) + '</span></button>';
+      html += '<button type="button" class="build-btn" data-build="road"' + (canRoad ? "" : " disabled") + '><span class="b-title">' + roadIcon(colorHex(p.color), 24) + ' Road (' + p.roadsLeft + ')</span><span class="b-cost">' + esc(roadWhy) + '</span></button>';
       html += '<button type="button" class="build-btn" data-build="settlement"' + (canSettle ? "" : " disabled") + '><span class="b-title">🏠 Settlement (' + p.settlementsLeft + ')</span><span class="b-cost">' + esc(settleWhy) + '</span></button>';
       html += '<button type="button" class="build-btn" data-build="city"' + (canCity ? "" : " disabled") + '><span class="b-title">🏙 City (' + p.citiesLeft + ')</span><span class="b-cost">' + esc(cityWhy) + '</span></button>';
       html += '<button type="button" class="build-btn" id="buyDevBtn"' + (canDev ? "" : " disabled") + '><span class="b-title">🃏 Dev Card (' + deckCount + ')</span><span class="b-cost">' + esc(devWhy) + '</span></button>';
