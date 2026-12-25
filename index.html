@@ -127,29 +127,47 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 /* Public Scoreboard: compact overlay over the top of the map */
 #scoreboard {
   position: absolute; top: 6px; left: 6px; right: 6px; z-index: 25;
-  display: flex; gap: 6px; padding: 0; overflow-x: auto;
-  pointer-events: none;
+  display: flex; gap: 4px; padding: 0; overflow: hidden;
+  pointer-events: none; box-sizing: border-box;
 }
 #scoreboard .sb-card { pointer-events: auto; box-shadow: 0 6px 18px rgba(0,0,0,0.45); backdrop-filter: blur(6px); }
-#scoreboard::-webkit-scrollbar { display: none; }
 .sb-card {
-  flex: 1; min-width: 104px; background: rgba(9, 20, 32, 0.90);
-  border: 1.5px solid var(--border); border-radius: 10px; padding: 5px 7px;
+  flex: 1 1 0; min-width: 0; max-width: 100%; overflow: hidden; box-sizing: border-box;
+  background: rgba(9, 20, 32, 0.90);
+  border: 1.5px solid var(--border); border-radius: 10px; padding: 4px 5px;
   cursor: pointer; transition: border-color 0.15s, background 0.15s;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
 }
+.sb-card:focus-visible { outline: 2px solid var(--sky); outline-offset: 1px; }
 .sb-card.active-turn { border-color: var(--gold); background: rgba(245, 185, 66, 0.12); }
 .sb-card.viewing { box-shadow: inset 0 0 0 1.5px var(--sky); }
-.sb-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 3px; }
-.sb-name { display: flex; align-items: center; gap: 5px; font-weight: 700; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sb-vp { font-weight: 800; font-size: 12.5px; color: var(--gold); white-space: nowrap; }
- .sb-meta { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--muted); gap: 4px; }
-.sb-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin-top: 1px; }
-.sb-stat { text-align: center; font-size: 10px; font-weight: 700; color: #cbd5e1; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; padding: 2px 1px; white-space: nowrap; }
-.sb-stat b { color: #fff; font-size: 11px; }
+.sb-top { display: flex; align-items: center; justify-content: space-between; gap: 3px; margin-bottom: 3px; min-width: 0; }
+.sb-name { display: flex; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; font-weight: 700; font-size: 11.5px; }
+.sb-name .sb-pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sb-name .turn-dot { flex: none; }
+.sb-vp { flex: none; font-weight: 800; font-size: 11.5px; color: var(--gold); white-space: nowrap; }
+.sb-meta { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--muted); gap: 4px; }
+.sb-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin-top: 1px; min-width: 0; }
+.sb-stat { display: flex; align-items: center; justify-content: center; gap: 1px; min-width: 0; overflow: hidden; font-size: 10px; font-weight: 700; color: #cbd5e1; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; padding: 2px 0; white-space: nowrap; box-sizing: border-box; }
+.sb-stat svg { flex: none; max-width: 12px; height: auto; display: block; }
+.sb-stat b { color: #fff; font-size: 10.5px; flex: none; }
 .sb-stat.held { color: #fde68a; border-color: rgba(245,185,66,0.45); background: rgba(245,185,66,0.14); }
-.sb-devtypes { margin-top: 3px; font-size: 9.5px; font-weight: 700; color: #fde68a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sb-vp small { font-size: 9px; font-weight: 700; color: var(--muted); }
-.sb-badges { display: flex; gap: 3px; margin-top: 2px; flex-wrap: wrap; }
+.sb-devtypes { display: flex; align-items: center; gap: 3px; margin-top: 3px; font-size: 9.5px; font-weight: 700; color: #fde68a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.sb-devtypes svg { flex: none; max-width: 13px; height: auto; }
+.sb-vp small { font-size: 8.5px; font-weight: 700; color: var(--muted); }
+.sb-badges { display: flex; gap: 2px; margin-top: 2px; flex-wrap: wrap; overflow: hidden; }
+.sb-badges .mini-badge { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; }
+.sb-badges .mini-badge svg { flex: none; max-width: 12px; height: auto; }
+@media (max-width: 380px) {
+  .sb-card { padding: 3px 4px; }
+  .sb-name { font-size: 10.5px; gap: 3px; }
+  .sb-vp { font-size: 10.5px; }
+  .sb-vp small { display: none; }
+  .sb-stat svg { max-width: 10px; }
+  .sb-stat b { font-size: 10px; }
+  .sb-devtypes { font-size: 8.5px; }
+}
+@media (max-width: 340px) { .sb-stat svg { max-width: 8px; } .sb-stat { border: none; background: none; } }
 .mini-badge {
   font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 999px;
   background: rgba(245, 185, 66, 0.2); color: #fde68a; border: 1px solid rgba(245,185,66,0.4);
@@ -843,7 +861,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v33"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v34"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -5622,7 +5640,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     // player's dev types or hidden VP (canSeePrivateVP gate).
     var DEV_MINI = [
       ["knight", "⚔", "Knight"], ["vp", "🏆", "Victory Point"],
-      ["road_building", roadIcon("#fde68a", 18), "Road Building"],
+      ["road_building", roadIcon("#fde68a", 14), "Road Building"],
       ["year_of_plenty", "🌾", "Year of Plenty"], ["monopoly", "🎩", "Monopoly"]
     ];
     var html = "";
@@ -5641,18 +5659,18 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       for (var d = 0; d < state.discardQueue.length; d++) {
         if (state.discardQueue[d].playerId === p.id) discardNeed = state.discardQueue[d].needed;
       }
-      html += '<div class="sb-card' + (isTurn ? " active-turn" : "") + (isView ? " viewing" : "") + '" data-open-hand="' + p.id + '">';
+      html += '<div class="sb-card' + (isTurn ? " active-turn" : "") + (isView ? " viewing" : "") + '" data-open-hand="' + p.id + '" role="button" tabindex="0" aria-label="View ' + esc(p.name) + ' summary">';
       html += '<div class="sb-top">';
-      html += '<div class="sb-name"><span class="turn-dot" style="background:' + colorHex(p.color) + '"></span>' + esc(p.name) +
+      html += '<div class="sb-name"><span class="turn-dot" style="background:' + colorHex(p.color) + '"></span><span class="sb-pname">' + esc(p.name) +
         (sync.room && sync.mySlot === p.id ? ' (you)' : '') +
-        (sync.room && isBotSlot(p.id) ? ' 🤖' : '') + '</div>';
+        (sync.room && isBotSlot(p.id) ? ' 🤖' : '') + '</span></div>';
       html += '<div class="sb-vp" title="' + (mine ? "Your total VP incl. hidden" : "Public VP") + '">' + vp + ' VP' +
         (mine ? ' 🔒 <small>total</small>' : ' <small>pub</small>') + '</div></div>';
       html += '<div class="sb-stats">' +
-        '<span class="sb-stat" title="Resource cards">' + cardStackIcon(17) + ' <b>' + cards + '</b></span>' +
-        '<span class="sb-stat" title="Development cards held">' + devCardStackIcon(17) + ' <b>' + devHeld + '</b></span>' +
-        '<span class="sb-stat' + (hasLA ? " held" : "") + '" title="Knights opened' + (hasLA ? " · Largest Army +2" : "") + '">⚔ <b>' + p.knightsPlayed + '</b></span>' +
-        '<span class="sb-stat' + (hasLR ? " held" : "") + '" title="Longest road length' + (hasLR ? " · Longest Road +2" : "") + '">' + roadIcon(colorHex(p.color), 18) + ' <b>' + roadLen + '</b></span>' +
+        '<span class="sb-stat" title="Resource cards">' + cardStackIcon(14) + '<b>' + cards + '</b></span>' +
+        '<span class="sb-stat" title="Development cards held">' + devCardStackIcon(14) + '<b>' + devHeld + '</b></span>' +
+        '<span class="sb-stat' + (hasLA ? " held" : "") + '" title="Knights opened' + (hasLA ? " · Largest Army +2" : "") + '"><span aria-hidden="true">⚔</span><b>' + p.knightsPlayed + '</b></span>' +
+        '<span class="sb-stat' + (hasLR ? " held" : "") + '" title="Longest road length' + (hasLR ? " · Longest Road +2" : "") + '">' + roadIcon(colorHex(p.color), 15) + '<b>' + roadLen + '</b></span>' +
         '</div>';
       if (mine && (p.devCards || []).length) {
         var counts = {};
@@ -5661,12 +5679,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         for (var m = 0; m < DEV_MINI.length; m++) {
           if (counts[DEV_MINI[m][0]]) parts.push('<span title="' + DEV_MINI[m][2] + '">' + DEV_MINI[m][1] + '×' + counts[DEV_MINI[m][0]] + '</span>');
         }
-        if (parts.length) html += '<div class="sb-devtypes">' + devCardStackIcon(15) + ' ' + parts.join(" · ") + '</div>';
+        if (parts.length) html += '<div class="sb-devtypes">' + devCardStackIcon(13) + '<span>' + parts.join(" · ") + '</span></div>';
       }
       var badges = "";
-      if (hasLR) badges += '<span class="mini-badge">' + roadIcon("#fde68a", 16) + ' Longest Road +2</span>';
-      if (hasLA) badges += '<span class="mini-badge">⚔ Largest Army +2</span>';
-      if (discardNeed > 0) badges += '<span class="mini-badge red">Discard ' + discardNeed + '</span>';
+      if (hasLR) badges += '<span class="mini-badge" title="Longest Road +2">' + roadIcon("#fde68a", 14) + 'LR +2</span>';
+      if (hasLA) badges += '<span class="mini-badge" title="Largest Army +2">⚔ LA +2</span>';
+      if (discardNeed > 0) badges += '<span class="mini-badge red" title="Must discard ' + discardNeed + '">✋ ' + discardNeed + '</span>';
       if (badges) html += '<div class="sb-badges">' + badges + '</div>';
       html += '</div>';
     }
@@ -7163,9 +7181,18 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
     // Top Bar & Scoreboard & Dock
     $("menuBtn").addEventListener("click", showMenuModal);
+    function togglePlayerSummary(el) {
+      if (!el) return;
+      var pid = Number(el.getAttribute("data-open-hand"));
+      if (ui.drawerPlayerId === pid) closeDrawer(); else openDrawer(pid);
+    }
     $("scoreboard").addEventListener("click", function (ev) {
+      togglePlayerSummary(ev.target.closest("[data-open-hand]"));
+    });
+    $("scoreboard").addEventListener("keydown", function (ev) {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
       var el = ev.target.closest("[data-open-hand]");
-      if (el) openDrawer(Number(el.getAttribute("data-open-hand")));
+      if (el) { ev.preventDefault(); togglePlayerSummary(el); }
     });
     $("bottomDock").addEventListener("click", function (ev) {
       var el = ev.target.closest("[data-open-hand]");
