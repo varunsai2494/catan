@@ -580,10 +580,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .ohs-chip.zero { opacity: 0.38; }
 .ohs-meta { margin-left: auto; font-size: 11.5px; color: var(--muted); font-weight: 700; }
 
-/* 3D resource water wheel: paddles around a horizontal axle (rotateX).
-   Drag up/down to spin; the front paddle sits upright and enlarged,
-   the label plate on each paddle counter-rotates so every count stays
-   readable. Own private hand only. */
+/* 3D resource cards: classic portrait playing cards carried on
+   water-wheel dynamics only -- no rim/spokes/axle/water drawn. The 5
+   cards orbit a horizontal axis (rotateX): drag up/down spins with
+   inertia, an under-damped spring snaps one card upright and enlarged
+   at the front, neighbours peek above/below, back cards are hidden by
+   backface-visibility. Own private hand only. */
 #resourceWheel {
   flex-shrink: 0; position: relative; z-index: 33;
   background: linear-gradient(180deg, rgba(16,34,52,0.98), rgba(9,20,32,0.98));
@@ -593,96 +595,110 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .wheel-head .wheel-front { color: var(--gold); font-weight:800; }
 .wheel-head button { margin-left:auto; padding:2px 10px; font-size:12px; }
 .wheel-stage {
-  position:relative; height:172px; overflow:hidden; touch-action:none;
-  perspective:820px; perspective-origin:50% 42%; cursor:grab;
+  position:relative; height:212px; overflow:hidden; touch-action:none;
+  perspective:860px; perspective-origin:50% 50%; cursor:grab;
   contain:layout paint;
+  background:radial-gradient(ellipse 62% 46% at 50% 50%,
+    rgba(245,185,66,0.10), rgba(245,185,66,0) 70%);
 }
-/* Water shimmering under the wheel; transform-only, speeds up visually
-   (brighter) while the wheel spins. */
-.wheel-water { position:absolute; left:0; right:0; bottom:0; height:34px;
-  pointer-events:none; overflow:hidden; opacity:0.55;
-  transition:opacity 0.35s ease;
-  -webkit-mask-image:linear-gradient(180deg,transparent,#000 45%);
-  mask-image:linear-gradient(180deg,transparent,#000 45%); }
-.wheel-water::before { content:""; position:absolute; top:0; bottom:0; left:0; width:200%;
-  background:
-    repeating-radial-gradient(ellipse 46px 7px at 23px 12px, rgba(147,211,255,0.35) 0 2px, transparent 3px 46px),
-    repeating-radial-gradient(ellipse 34px 6px at 40px 24px, rgba(191,232,255,0.28) 0 2px, transparent 3px 34px),
-    linear-gradient(180deg, rgba(56,130,190,0.12), rgba(30,90,150,0.42));
-  animation:wheelWater 5.5s linear infinite; will-change:transform; }
-@keyframes wheelWater { from{transform:translateX(0)} to{transform:translateX(-50%)} }
-.wheel-stage.wheel-spinning .wheel-water { opacity:0.95; }
 .wheel-stage:active { cursor:grabbing; }
-.wheel-rim { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
-  pointer-events:none; will-change:transform; }
 .wheel-rotor { position:absolute; inset:0; transform-style:preserve-3d; }
 .wheel-card {
-  position:absolute; left:50%; top:50%; width:128px; height:80px;
-  margin:-40px 0 0 -64px; padding:0; border:none; background:transparent;
+  position:absolute; left:50%; top:50%; width:92px; height:130px;
+  margin:-65px 0 0 -46px; padding:0; border:none; background:transparent;
   transform-style:preserve-3d; will-change:transform,opacity;
 }
 .wheel-card:active { transform:none; } /* JS transform wins; no press shrink */
-.wheel-paddle {
-  position:absolute; inset:0; border-radius:12px; overflow:hidden;
-  border:4px solid #fff8ea;
-  outline:2px solid rgba(255,255,255,0.85); outline-offset:2px;
-  background:
-    repeating-linear-gradient(0deg, rgba(0,0,0,0.16) 0 2px, transparent 2px 16px),
-    linear-gradient(180deg,#8a5a33,#6b4226 55%,#54331d);
-  box-shadow: inset 0 0 0 2px rgba(120,72,30,0.55), 0 0 0 1px rgba(62,39,22,0.9),
-    0 10px 22px rgba(0,0,0,0.5);
-  transition:border-color 0.25s ease, outline-color 0.25s ease, box-shadow 0.25s ease;
-  backface-visibility:hidden;
-}
-.wheel-paddle img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0.88; }
-.wheel-paddle::after { content:""; position:absolute; inset:0;
-  background:linear-gradient(180deg,rgba(255,244,214,0.10),rgba(0,0,0,0.28)); }
-.wheel-shade { position:absolute; inset:0; border-radius:12px; background:#04101e;
-  opacity:0; pointer-events:none; will-change:opacity; }
-.wheel-glow { position:absolute; inset:-22px; border-radius:50%; pointer-events:none;
+.wheel-glow { position:absolute; inset:-26px -18px; border-radius:50%; pointer-events:none;
   opacity:0; will-change:opacity,transform;
-  background:radial-gradient(ellipse at center, rgba(245,185,66,0.55) 0%,
-    rgba(245,185,66,0.22) 45%, rgba(245,185,66,0) 72%); }
-.wheel-card.front .wheel-paddle { border-color:#ffffff; border-width:5px;
-  outline:3px solid rgba(255,244,214,0.98); outline-offset:3px;
-  box-shadow: inset 0 0 0 2px rgba(120,72,30,0.45), 0 0 0 1px rgba(62,39,22,0.9),
-    0 0 26px rgba(245,185,66,0.55), 0 14px 28px rgba(0,0,0,0.55); }
-.wheel-face {
-  position:absolute; left:50%; top:50%; width:108px; height:66px;
-  margin:-33px 0 0 -54px; border-radius:10px; pointer-events:none;
-  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:0;
-  background:rgba(8,18,28,0.72); border:1px solid rgba(255,235,190,0.55);
-  box-shadow:0 6px 16px rgba(0,0,0,0.45); transform-style:preserve-3d;
-  will-change:transform;
-  transition:border-color 0.25s ease, background-color 0.25s ease;
+  background:radial-gradient(ellipse at center, rgba(245,185,66,0.5) 0%,
+    rgba(245,185,66,0.2) 45%, rgba(245,185,66,0) 72%); }
+/* Classic resource card: thick cream/parchment border (the padding),
+   thin dark inner keyline, rounded corners, full-bleed terrain art on
+   top ~78%, centered inset plaque along the bottom. */
+.res-card {
+  position:absolute; inset:0; border-radius:13px; padding:7px;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255,255,255,0.65), rgba(255,255,255,0) 55%),
+    repeating-linear-gradient(0deg, rgba(146,110,58,0.05) 0 2px, transparent 2px 5px),
+    linear-gradient(165deg,#fdf6e0,#f3e5c3 55%,#e7d3a8);
+  outline:2px solid rgba(255,248,234,0.9); outline-offset:1px;
+  box-shadow: inset 0 0 0 1px rgba(122,90,44,0.45),
+    0 0 0 1px rgba(43,30,16,0.85), 0 12px 24px rgba(0,0,0,0.55);
+  transition:outline-color 0.25s ease, box-shadow 0.25s ease;
+  backface-visibility:hidden; -webkit-backface-visibility:hidden;
 }
-.wheel-face .wf-name { font-size:11px; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; color:#ffe9b8; }
-.wheel-face .wf-count { font-size:34px; line-height:1; font-weight:900; color:#fff;
-  text-shadow:0 2px 8px rgba(0,0,0,0.7); }
-.wheel-face .wf-sub { font-size:9.5px; font-weight:700; color:var(--muted); }
-.wheel-card.zero .wheel-face { opacity:0.55; }
-.wheel-card.front .wheel-face { border-color:var(--gold); background:rgba(8,18,28,0.82); }
+.wheel-card.front .res-card {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255,255,255,0.85), rgba(255,255,255,0) 55%),
+    repeating-linear-gradient(0deg, rgba(146,110,58,0.04) 0 2px, transparent 2px 5px),
+    linear-gradient(165deg,#fffdf4,#faf0d2 55%,#efdcb2);
+  outline:3px solid rgba(255,255,255,0.98); outline-offset:2px;
+  box-shadow: inset 0 0 0 1px rgba(122,90,44,0.4),
+    0 0 0 1px rgba(43,30,16,0.85), 0 0 28px rgba(245,185,66,0.5),
+    0 16px 30px rgba(0,0,0,0.6);
+}
+.res-card-inner {
+  position:relative; height:100%; border-radius:8px; overflow:hidden;
+  border:1.5px solid #33261a;
+  box-shadow: inset 0 0 0 1px rgba(255,246,220,0.35);
+  display:grid; grid-template-rows:minmax(0,1fr) 27px;
+  background:linear-gradient(180deg,#e9d9b4,#dcc493);
+}
+.res-card-art { position:relative; overflow:hidden; background:var(--res-color,#64748b); }
+.res-card-art img { position:absolute; inset:0; width:100%; height:100%;
+  object-fit:cover; display:block; }
+.res-card-art::after { content:""; position:absolute; inset:0;
+  background:linear-gradient(180deg,rgba(255,244,214,0.08),rgba(0,0,0,0) 45%,
+    rgba(20,12,4,0.28)),
+    radial-gradient(ellipse at center, rgba(0,0,0,0) 62%, rgba(20,12,4,0.32)); }
+.res-card-plaque {
+  display:flex; align-items:center; justify-content:center; gap:5px;
+  padding:0 4px; border-top:1.5px solid #33261a;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255,255,255,0.55), rgba(255,255,255,0) 70%),
+    linear-gradient(180deg,#fbf1d4,#ecd9ab);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.6),
+    inset 0 0 0 2px rgba(255,251,238,0.5);
+  color:#33261a; transition:background-color 0.25s ease;
+}
+.res-card-plaque .wf-icon { font-size:13px; line-height:1; }
+.res-card-plaque .wf-name { font-size:10px; font-weight:800;
+  letter-spacing:0.07em; text-transform:uppercase; color:#4a3820; }
+.res-card-plaque .wf-count { font-size:23px; line-height:1; font-weight:900;
+  color:var(--res-color,#33261a);
+  text-shadow:0 1px 0 rgba(255,255,255,0.75); }
+.wheel-card.zero .res-card-art img { filter:saturate(0.45) brightness(0.88); }
+.wheel-card.zero .res-card-plaque { opacity:0.72; }
+.wheel-card.front .res-card-plaque {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255,255,255,0.75), rgba(255,255,255,0) 70%),
+    linear-gradient(180deg,#fff8e2,#f2e0b2);
+}
+.wheel-shade { position:absolute; inset:0; border-radius:13px; background:#04101e;
+  opacity:0; pointer-events:none; will-change:opacity; }
 .wheel-card.count-pop .wf-count { animation:wheelPop 0.6s cubic-bezier(0.34,1.56,0.64,1); }
-.wheel-card.count-pop .wheel-face { animation:wheelPopFace 0.6s cubic-bezier(0.34,1.56,0.64,1); }
+.wheel-card.count-pop .res-card-plaque { animation:wheelPopPlaque 0.6s cubic-bezier(0.34,1.56,0.64,1); }
 @keyframes wheelPop { 0%{transform:scale(1) translateY(0)}
-  35%{transform:scale(1.5) translateY(-3px); color:var(--gold);
-      text-shadow:0 0 18px rgba(245,185,66,0.9),0 2px 8px rgba(0,0,0,0.7)}
+  35%{transform:scale(1.55) translateY(-2px); color:#b8860b;
+      text-shadow:0 0 14px rgba(245,185,66,0.95),0 1px 0 rgba(255,255,255,0.8)}
   65%{transform:scale(0.94) translateY(1px)} 100%{transform:scale(1) translateY(0)} }
-@keyframes wheelPopFace { 0%{border-color:rgba(255,235,190,0.55)}
-  35%{border-color:var(--gold)} 100%{border-color:rgba(255,235,190,0.55)} }
+@keyframes wheelPopPlaque { 0%{box-shadow:inset 0 1px 0 rgba(255,255,255,0.6),inset 0 0 0 2px rgba(255,251,238,0.5)}
+  35%{box-shadow:inset 0 0 0 2px var(--gold),0 0 16px rgba(245,185,66,0.8)}
+  100%{box-shadow:inset 0 1px 0 rgba(255,255,255,0.6),inset 0 0 0 2px rgba(255,251,238,0.5)} }
 /* No CSS transform transitions on cards: the rAF physics loop owns every
    frame (drag 1:1, inertia, spring snap), so nothing lags or double-eases. */
 .wheel-nav {
   position:absolute; right:2px; width:34px; height:34px; border-radius:50%;
   padding:0; font-size:14px; z-index:60; background:rgba(18,34,51,0.9);
 }
-#wheelPrevBtn { top:18px; } #wheelNextBtn { bottom:18px; }
+#wheelPrevBtn { top:22px; } #wheelNextBtn { bottom:22px; }
 .wheel-hint { text-align:center; font-size:10.5px; color:var(--muted); font-weight:700; }
 .ohs-wheel-toggle { padding:3px 10px; font-size:12px; border-radius:999px; flex-shrink:0; }
 @media (prefers-reduced-motion: reduce) {
-  .wheel-card.count-pop .wf-count, .wheel-card.count-pop .wheel-face { animation:none; }
-  .wheel-water::before { animation:none; }
-  .wheel-paddle, .wheel-face, .wheel-water { transition:none; }
+  .wheel-card.count-pop .wf-count,
+  .wheel-card.count-pop .res-card-plaque { animation:none; }
+  .res-card, .res-card-plaque { transition:none; }
 }
 /* Confirmation sheet: preview first, nothing is final until Confirm */
 .confirm-sheet { text-align: left; }
@@ -753,28 +769,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   </main>
 
 
-  <section id="resourceWheel" class="hidden" aria-label="Your resources, 3D water wheel">
+  <section id="resourceWheel" class="hidden" aria-label="Your resources, 3D resource cards">
     <div class="wheel-head">
-      <span id="wheelTitle">🎡 Your resources</span>
+      <span id="wheelTitle">🃏 Your resources</span>
       <span class="wheel-front" id="wheelFrontLabel" aria-live="polite"></span>
-      <button type="button" id="wheelCloseBtn" class="btn-ghost" aria-label="Hide resource wheel">Hide ▾</button>
+      <button type="button" id="wheelCloseBtn" class="btn-ghost" aria-label="Hide resource cards">Hide ▾</button>
     </div>
     <div class="wheel-stage" id="wheelStage" role="group"
-         aria-label="3D resource water wheel. Drag up or down to spin, or use the arrow buttons. Tap a card to bring it to the front.">
-      <svg class="wheel-rim" width="320" height="172" viewBox="0 0 320 172" aria-hidden="true">
-        <g stroke="#7a4e2a" stroke-width="3" opacity="0.85" id="wheelSpokes"></g>
-        <ellipse cx="86" cy="86" rx="27" ry="78" fill="none" stroke="#8a5a33" stroke-width="9"/>
-        <ellipse cx="234" cy="86" rx="27" ry="78" fill="none" stroke="#8a5a33" stroke-width="9"/>
-        <ellipse cx="86" cy="86" rx="27" ry="78" fill="none" stroke="rgba(255,225,170,0.35)" stroke-width="2"/>
-        <ellipse cx="234" cy="86" rx="27" ry="78" fill="none" stroke="rgba(255,225,170,0.35)" stroke-width="2"/>
-        <rect x="78" y="80" width="164" height="12" rx="6" fill="#5d3a20" stroke="rgba(255,225,170,0.4)"/>
-        <circle cx="86" cy="86" r="10" fill="#3e2716" stroke="#c89b62" stroke-width="3"/>
-        <circle cx="234" cy="86" r="10" fill="#3e2716" stroke="#c89b62" stroke-width="3"/>
-      </svg>
-      <div class="wheel-water" aria-hidden="true"></div>
+         aria-label="3D resource cards. Drag up or down to spin, or use the arrow buttons. Tap a card to bring it to the front.">
       <div class="wheel-rotor" id="wheelRotor"></div>
-      <button type="button" class="wheel-nav" id="wheelPrevBtn" aria-label="Spin wheel to previous resource">▲</button>
-      <button type="button" class="wheel-nav" id="wheelNextBtn" aria-label="Spin wheel to next resource">▼</button>
+      <button type="button" class="wheel-nav" id="wheelPrevBtn" aria-label="Spin to previous resource card">▲</button>
+      <button type="button" class="wheel-nav" id="wheelNextBtn" aria-label="Spin to next resource card">▼</button>
     </div>
     <div class="wheel-hint">Drag up / down to spin · tap a card to bring it front</div>
   </section>
@@ -825,7 +830,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v25"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v26"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -1125,8 +1130,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     pendingConfirm: null,   // {title, detail, confirmLabel, preview, onConfirm, onCancel}
     confirmBypass: false,   // true only while executing a confirmed action
     dismissedEventId: null, // lastEvent id the user dismissed locally
-    wheelOpen: true,        // 3D resource water wheel visible (persisted locally)
-    wheelRot: 0,            // wheel rotation degrees around horizontal axle
+    wheelOpen: true,        // 3D resource cards visible (persisted locally)
+    wheelRot: 0,            // card orbit rotation degrees (rotateX)
     wheelCounts: null       // last counts shown, for pop animation
   };
 
@@ -5667,24 +5672,27 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         " · tap for actions</span>" +
       (locked ? "" :
         '<button type="button" class="ohs-wheel-toggle" data-wheel-toggle="1" aria-expanded="' +
-        (ui.wheelOpen ? "true" : "false") + '" aria-label="Toggle 3D resource wheel">🎡 ' +
-        (ui.wheelOpen ? "Hide wheel" : "Wheel") + "</button>");
+        (ui.wheelOpen ? "true" : "false") + '" aria-label="Toggle 3D resource cards">🃏 ' +
+        (ui.wheelOpen ? "Hide cards" : "Cards") + "</button>");
     renderResourceWheel(pid, locked);
   }
 
 
-  /* ---------- 3D resource water wheel (own private hand only) ----------
-     Vertical wheel on a horizontal axle: the 5 resource cards are paddles
-     around the rim (rotateX), drag up/down spins it with inertia and it
-     snaps so one paddle faces you upright, enlarged, count big. Each
-     paddle's label plate counter-rotates so all five counts stay readable
-     (back paddles smaller/dimmer). Counts come only from your own slot
-     (sync) or the active player (offline, PIN-locked hands stay hidden). */
-  var WHEEL_R = 60, WHEEL_STEP = 72;
+  /* ---------- 3D resource cards (own private hand only) ----------
+     Classic portrait resource cards on water-wheel dynamics only (no
+     rim/spokes/axle drawn): the 5 cards orbit a horizontal axis
+     (rotateX), drag up/down spins with inertia and an under-damped
+     spring snaps one card upright and enlarged at the front, its
+     plaque count big; neighbours peek above/below, back cards hide
+     behind backface-visibility. Radius is large enough that the tall
+     portrait neighbours clear the front card instead of hiding behind
+     it. Counts come only from your own slot (sync) or the active
+     player (offline, PIN-locked hands stay hidden). */
+  var WHEEL_R = 88, WHEEL_STEP = 72;
   /* Physics: one rAF loop owns the wheel. Drag is 1:1 (arc length at the
-     rim: 1px of finger = 1px of paddle travel), release keeps the sampled
+     orbit: 1px of finger = 1px of card travel), release keeps the sampled
      velocity with exponential friction, then an under-damped spring snaps
-     to the paddle with a slight overshoot/settle (the wooden creak).
+     to the card with a slight overshoot/settle.
      Transform/opacity only per frame; DOM nodes cached, front-label and
      class/z-index writes only when they actually change. */
   var wheelPhys = { raf: null, vel: 0, mode: "idle", target: null,
@@ -5713,24 +5721,24 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function buildWheelCards() {
     var rotor = $("wheelRotor");
     if (!rotor || (rotor.children && rotor.children.length)) return;
-    var spokes = "";
-    for (var sIdx = 0; sIdx < 2; sIdx++)
-      for (var i = 0; i < RESOURCES.length; i++)
-        spokes += '<line data-wheel-spoke="' + sIdx + "-" + i + '" x1="' +
-          (sIdx ? 234 : 86) + '" y1="86" x2="86" y2="86"/>';
-    $("wheelSpokes").innerHTML = spokes;
     rotor.innerHTML = RESOURCES.map(function (r, i) {
       return '<button type="button" class="wheel-card" data-wheel-card="' + i +
         '" data-wheel-res="' + r + '" aria-label="' + RES_META[r].name + ', 0 cards">' +
         '<span class="wheel-glow"></span>' +
-        '<span class="wheel-paddle">' +
-          (typeof TERRAIN_IMG !== "undefined" && TERRAIN_IMG[r]
-            ? '<img alt="" draggable="false" src="' + TERRAIN_IMG[r] + '">' : "") +
-        '</span>' +
-        '<span class="wheel-shade"></span>' +
-        '<span class="wheel-face"><span class="wf-name">' + RES_META[r].icon + " " +
-          RES_META[r].name + '</span><span class="wf-count" data-wheel-count="' + r +
-          '">0</span><span class="wf-sub">cards</span></span></button>';
+        '<span class="res-card" style="--res-color:' + RES_META[r].color + '">' +
+          '<span class="res-card-inner">' +
+            '<span class="res-card-art">' +
+              (typeof TERRAIN_IMG !== "undefined" && TERRAIN_IMG[r]
+                ? '<img alt="" draggable="false" src="' + TERRAIN_IMG[r] + '">' : "") +
+            '</span>' +
+            '<span class="res-card-plaque">' +
+              '<span class="wf-icon">' + RES_META[r].icon + '</span>' +
+              '<span class="wf-name">' + RES_META[r].name + '</span>' +
+              '<span class="wf-count" data-wheel-count="' + r + '">0</span>' +
+            '</span>' +
+          '</span>' +
+          '<span class="wheel-shade"></span>' +
+        '</span></button>';
     }).join("");
     wheelPhys.els = null; wheelPhys.front = -1;
   }
@@ -5742,16 +5750,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     for (var i = 0; i < rotor.children.length; i++) {
       var card = rotor.children[i];
       cards.push({ card: card,
-        face: card.querySelector ? card.querySelector(".wheel-face") : null,
         glow: card.querySelector ? card.querySelector(".wheel-glow") : null,
         shade: card.querySelector ? card.querySelector(".wheel-shade") : null,
         z: null });
     }
-    var spokesEl = $("wheelSpokes");
-    wheelPhys.els = { cards: cards,
-      spokes: spokesEl ? spokesEl.children : null,
-      rim: document.querySelector ? document.querySelector(".wheel-rim") : null,
-      stage: $("wheelStage") };
+    wheelPhys.els = { cards: cards, stage: $("wheelStage") };
     return wheelPhys.els;
   }
   function updateWheelFrontLabel() {
@@ -5771,42 +5774,24 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     for (var i = 0; i < els.cards.length; i++) {
       var e = els.cards[i];
       var a = i * WHEEL_STEP + ui.wheelRot;
-      var rad = a * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+      var rad = a * Math.PI / 180, cos = Math.cos(rad);
       var facing = Math.max(0, cos);
-      // Smooth depth: front paddle enlarged, back paddles recede + darken
-      // (shade overlay opacity, no blur filter -> stays 60fps).
-      var scale = 0.58 + 0.52 * Math.pow(facing, 1.15);
+      // Smooth depth: front card upright + enlarged, neighbours recede
+      // and darken (shade overlay opacity, no blur filter -> 60fps),
+      // back cards face away and vanish via backface-visibility.
+      var scale = 0.60 + 0.48 * Math.pow(facing, 1.15);
       e.card.style.transform = "rotateX(" + a.toFixed(2) + "deg) translateZ(" +
         WHEEL_R + "px) scale(" + scale.toFixed(3) + ")";
       e.card.style.opacity = (0.42 + 0.58 * ((cos + 1) / 2)).toFixed(3);
       var z = 20 + Math.round(cos * 10);
       if (e.z !== z) { e.z = z; e.card.style.zIndex = String(z); }
       if (frontChanged) e.card.classList.toggle("front", i === front);
-      if (e.face) e.face.style.transform = "rotateX(" + (-a).toFixed(2) + "deg)";
       if (e.shade) e.shade.style.opacity = ((1 - (cos + 1) / 2) * 0.5).toFixed(3);
       if (e.glow) {
         var g = Math.pow(facing, 4);
         e.glow.style.opacity = g.toFixed(3);
         e.glow.style.transform = "scale(" + (0.85 + 0.3 * g).toFixed(3) + ")";
       }
-      // Spokes follow the paddles on both wooden side rims.
-      for (var sIdx = 0; sIdx < 2; sIdx++) {
-        var line = els.spokes ? els.spokes[sIdx * RESOURCES.length + i] : null;
-        if (line) {
-          var cx = sIdx ? 234 : 86;
-          line.setAttribute("x2", (cx + 27 * cos).toFixed(1));
-          line.setAttribute("y2", (86 - 78 * sin).toFixed(1));
-        }
-      }
-    }
-    // Creak: the wooden frame lags a touch behind the spin and bobs as
-    // paddles pass, settling with the spring overshoot.
-    if (els.rim && els.rim.style) {
-      var sway = Math.max(-0.7, Math.min(0.7, wheelPhys.vel / 1400));
-      var bob = Math.sin(ui.wheelRot * Math.PI / 36) *
-        Math.min(1, Math.abs(wheelPhys.vel) / 500) * 1.2;
-      els.rim.style.transform = "translate(-50%, calc(-50% + " +
-        bob.toFixed(2) + "px)) rotate(" + sway.toFixed(3) + "deg)";
     }
     if (frontChanged) { wheelPhys.front = front; updateWheelFrontLabel(); }
   }
@@ -5824,7 +5809,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     wheelPhys.lastT = t;
     if (wheelPhys.mode === "inertia") {
       ui.wheelRot += wheelPhys.vel * dt;
-      wheelPhys.vel *= Math.exp(-2.1 * dt); // water/wood friction
+      wheelPhys.vel *= Math.exp(-2.1 * dt); // spin friction
       if (Math.abs(wheelPhys.vel) < 80) {
         // Hand off to the spring, aiming where momentum was taking it.
         wheelPhys.mode = "spring";
@@ -5896,7 +5881,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!show) { stopWheelAnim(); return; }
     buildWheelCards();
     var p = getPlayer(pid);
-    $("wheelTitle").textContent = "🎡 " + (sync.room ? "Your resources" : p.name + "'s resources") +
+    $("wheelTitle").textContent = "🃏 " + (sync.room ? "Your resources" : p.name + "'s resources") +
       " (" + totalCards(p.resources) + ")";
     var prev = ui.wheelCounts || {};
     var next = {};
@@ -5941,7 +5926,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var drag = null;
     stage.addEventListener("pointerdown", function (ev) {
       if (ev.target.closest(".wheel-nav")) return;
-      stopWheelAnim(); // grab the wheel: it answers the finger immediately
+      stopWheelAnim(); // grab the cards: they answer the finger immediately
       var now = performance.now();
       drag = { y: ev.clientY, rot: ui.wheelRot, moved: 0,
                samples: [{ y: ev.clientY, t: now }] };
@@ -5960,7 +5945,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       drag.samples.push({ y: pt.clientY, t: now });
       while (drag.samples.length > 2 && now - drag.samples[0].t > 110)
         drag.samples.shift();
-      // 1:1 drag: front paddle follows the finger at rim arc length.
+      // 1:1 drag: front card follows the finger at orbit arc length.
       ui.wheelRot = drag.rot - dy * WHEEL_DRAG_DEG;
       wheelPhys.vel = dragVelocity(drag) * -WHEEL_DRAG_DEG * 1000;
       layoutWheel();
