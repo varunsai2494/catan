@@ -3955,20 +3955,47 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     return false;
   }
 
+  /* Bank/port trade: any multiple of each give resource's rate.
+     Each give resource must be given in whole multiples of its own
+     rate (4:1 default, 3:1 generic port, 2:1 specific port); the
+     credits earned (qty / rate, summed across mixed give resources)
+     must exactly equal the total number of cards wanted, which may
+     be split across several resources. E.g. 8 wood -> 2 cards at
+     4:1, 6 sheep -> 2 at 3:1, 4 ore + 4 wood -> 2 + 1 = 3 cards
+     with a 2:1 ore port. Non-integer/negative quantities, giving
+     and wanting the same resource, or any give quantity that is
+     not a whole multiple of its rate are rejected. */
   function detectBankTrade(pid, give, want) {
+    if (!give || !want) return null;
     var rates = getPlayerPortRates(pid);
-    var giveKeys = [], wantKeys = [];
+    var credits = 0, giveTotal = 0, wantTotal = 0, breakdown = [];
     for (var i = 0; i < RESOURCES.length; i++) {
       var r = RESOURCES[i];
-      if ((give[r] || 0) > 0) giveKeys.push(r);
-      if ((want[r] || 0) > 0) wantKeys.push(r);
+      var gq = give[r] === undefined ? 0 : give[r];
+      var wq = want[r] === undefined ? 0 : want[r];
+      if (typeof gq !== "number" || typeof wq !== "number" ||
+          !isFinite(gq) || !isFinite(wq) ||
+          Math.floor(gq) !== gq || Math.floor(wq) !== wq ||
+          gq < 0 || wq < 0) return null;
+      if (gq > 0 && wq > 0) return null; // cannot give and want same resource
+      if (gq > 0) {
+        var rate = rates[r];
+        if (gq % rate !== 0) return null;
+        credits += gq / rate;
+        giveTotal += gq;
+        breakdown.push({ res: r, qty: gq, rate: rate, credits: gq / rate });
+      }
+      wantTotal += wq;
     }
-    if (giveKeys.length !== 1 || wantKeys.length !== 1) return null;
-    var g = giveKeys[0], w = wantKeys[0];
-    if (g === w) return null;
-    var rate = rates[g];
-    if (give[g] === rate && want[w] === 1) return { giveRes: g, rate: rate, wantRes: w };
-    return null;
+    if (giveTotal < 1 || wantTotal < 1 || credits !== wantTotal) return null;
+    return {
+      give: cloneHand(give), want: cloneHand(want),
+      giveTotal: giveTotal, wantTotal: wantTotal, credits: credits,
+      rates: rates, breakdown: breakdown,
+      // Back-compat fields for single-resource trades / labels.
+      giveRes: breakdown.length === 1 ? breakdown[0].res : null,
+      rate: breakdown.length === 1 ? breakdown[0].rate : null
+    };
   }
 
   function openTradeSheet(mode) {
@@ -4023,11 +4050,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (gateActor(ap.id, { type: "bankTrade", give: cloneHand(ui.tradeGive), want: cloneHand(ui.tradeWant) }) !== "local") { closeTradeSheet(); return; }
     if (state.phase !== "MAIN" || ui.drawerPlayerId !== ap.id) return;
     var bt = detectBankTrade(ap.id, ui.tradeGive, ui.tradeWant);
-    if (!bt || !hasCost(ap.resources, ui.tradeGive)) return;
-    ap.resources[bt.giveRes] -= bt.rate;
-    ap.resources[bt.wantRes] += 1;
+    if (!bt || !hasCost(ap.resources, bt.give)) return;
+    deductCost(ap.resources, bt.give);
+    addResources(ap.resources, bt.want);
     validateOpenTradeStillAffordable();
-    addLog(ap.name + " traded " + bt.rate + " " + RES_META[bt.giveRes].name + " → 1 " + RES_META[bt.wantRes].name + " with Bank.");
+    addLog(ap.name + " traded " + formatBundle(bt.give) + " → " + formatBundle(bt.want) + " with Bank (" +
+      bt.breakdown.map(function (b) { return RES_META[b.res].name + " " + b.rate + ":1"; }).join(", ") + ").");
     closeTradeSheet();
     showToast("Bank trade complete!");
     saveState(); renderAll();
@@ -4713,9 +4741,16 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       html += '<button type="button" id="submitCounterBtn" class="btn-gold" style="flex:1; padding:11px;"' + (validPlayerTrade ? "" : " disabled") + '>Send Restructured Deal</button>';
     } else {
       html += '<button type="button" id="submitOpenTradeBtn" class="btn-primary" style="flex:1; padding:11px;"' + (validPlayerTrade ? "" : " disabled") + '>Offer to Players</button>';
-      html += '<button type="button" id="submitBankTradeBtn" class="btn-emerald" style="flex:1; padding:11px;"' + (bt ? "" : " disabled") + '>' + (bt ? ("Bank (" + bt.rate + ":1)") : "Bank Trade") + '</button>';
+      var bankRates = getPlayerPortRates(p.id);
+      html += '<button type="button" id="submitBankTradeBtn" class="btn-emerald" style="flex:1; padding:11px;"' + (bt ? "" : " disabled") + '>' +
+        (bt ? ("Bank (" + bt.giveTotal + "→" + bt.wantTotal + ")") : "Bank Trade") + '</button>';
     }
     html += '</div>';
+    if (!isCounter) {
+      html += '<div style="font-size:11px; color:var(--muted); margin-top:8px; text-align:center;">Bank rates: ' +
+        RESOURCES.map(function (r) { return RES_META[r].icon + " " + bankRates[r] + ":1"; }).join(" · ") +
+        '<br>Give any whole multiple of a rate (e.g. 8 at 4:1 → 2 cards); mixed bundles add up.</div>';
+    }
     $("tradeSheetContent").innerHTML = html;
   }
 
