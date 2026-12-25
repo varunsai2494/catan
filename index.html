@@ -909,6 +909,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   var SYNC_ROOM_KEY = "catan_sync_room_v1";
   var NTFY_BASE = "https://ntfy.sh";
   var NTFY_CHUNK_CHARS = 2000; // data chars/chunk; URL-encoded envelope stays ~<2.6 KB for GET publish
+  /* PubNub REST (demo keys, plain GETs only): live diag showed fetch POST
+     and even ntfy GET-publish failing on some devices while plain GET
+     subscribe/poll worked, and MQTT WSS worked on iPhone but not cloud.
+     PubNub publish/subscribe/history are all HTTPS GETs, so this transport
+     needs no library, WebSocket, or POST. Demo keys are public/shared:
+     anyone with the room code can read the channel (same as other
+     transports), and demo-key rate limits may apply. */
+  var PUBNUB_BASE = "https://ps.pndsn.com";
+  var PUBNUB_CHUNK_CHARS = 2000;
   var rtc = {
     role: "host",          // 'host' | 'viewer'
     viewerConnected: false
@@ -958,6 +967,20 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     lastAppliedAt: 0,
     ntfyPublishToken: 0,
     ntfyRetryTimer: null,
+    pubnubLive: false,     // derived: subscribe loop / history / publish up
+    pubnubSubOk: false,
+    pubnubHistOk: false,
+    pubnubPubOk: false,
+    pubnubLastOkAt: 0,
+    pubnubControllers: [], // in-flight subscribe/history AbortControllers
+    pubnubLastHash: "",
+    pubnubLastPublishAt: 0,
+    pubnubPublishBusy: false,
+    pubnubPending: null,
+    pubnubBackoffUntil: 0,
+    pubnubPublishToken: 0,
+    pubnubRetryTimer: null,
+    pubnubLastPresenceAt: 0,
     brokerDiag: [],
     diag: null
   };
@@ -980,6 +1003,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       rejectedSeq: 0, rejectedRoom: 0, rejectedStale: 0, rejectedInvalid: 0,
       presenceSent: 0, presenceSentOk: 0, presenceLastStatus: "-",
       presenceLastError: "", presenceLastMethod: "-", presenceReceived: 0, presenceLastAt: 0,
+      pubnubPub: 0, pubnubPubOk: 0, pubnubPubErr: 0, pubnubPubLastAt: 0,
+      pubnubPubLastStatus: "-", pubnubPubLastError: "", pubnubLastUrlLen: 0,
+      pubnubChunksSent: 0, pubnubLastParts: 0, pubnubPublishSkipped: 0,
+      pubnubSubCount: 0, pubnubSubOk: 0, pubnubSubErr: 0, pubnubSubMsgs: 0,
+      pubnubSubLastAt: 0, pubnubSubLastStatus: "-", pubnubSubLastError: "",
+      pubnubTimetoken: "0",
+      pubnubHistCount: 0, pubnubHistOk: 0, pubnubHistErr: 0, pubnubHistMsgs: 0,
+      pubnubHistLastAt: 0, pubnubHistLastStatus: "-", pubnubHistLastError: "",
+      pubnubPresenceSent: 0, pubnubPresenceOk: 0, pubnubPresenceErr: 0,
       lastError: ""
     };
   }
@@ -998,12 +1030,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function syncDiagText() {
     var d = sync.diag || freshSyncDiag();
     var lines = [];
-    lines.push("DIAGNOSTICS v8 role=" + rtc.role + " room=" + (sync.room || "-") +
+    lines.push("DIAGNOSTICS v9 role=" + rtc.role + " room=" + (sync.room || "-") +
       " status=" + sync.status + " transportLive=" + !!sync.transportLive +
       " received=" + !!sync.received + " viewers=" + activeViewerCount());
     lines.push("topics mqttState=" + (sync.room ? syncStateTopic() : "-") +
       " ntfyState=" + (sync.room ? ntfyStateTopic() : "-") +
-      " ntfyPresence=" + (sync.room ? ntfyPresenceTopic() : "-"));
+      " ntfyPresence=" + (sync.room ? ntfyPresenceTopic() : "-") +
+      " pubnubState=" + (sync.room ? pubnubStateChannel() : "-") +
+      " pubnubPresence=" + (sync.room ? pubnubPresenceChannel() : "-"));
     lines.push("mqttLib=" + d.mqttLib + " mqttPub=" + d.mqttPub + " pubErr=" + d.mqttPubErr + " mqttMsg=" + d.mqttMsg);
     if (!sync.brokerDiag.length) lines.push("mqtt brokers: not started");
     for (var i = 0; i < sync.brokerDiag.length; i++) {
@@ -1041,6 +1075,24 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       " method=" + d.presenceLastMethod + " status=" + d.presenceLastStatus + " received=" + d.presenceReceived +
       " lastReceived=" + agoText(d.presenceLastAt) +
       (d.presenceLastError ? " err=" + d.presenceLastError : ""));
+    lines.push("pubnubPublish count=" + d.pubnubPub + " ok=" + d.pubnubPubOk +
+      " err=" + d.pubnubPubErr + " last=" + agoText(d.pubnubPubLastAt) +
+      " status=" + d.pubnubPubLastStatus + " chunksSent=" + d.pubnubChunksSent +
+      " lastParts=" + d.pubnubLastParts + " lastUrlLen=" + d.pubnubLastUrlLen +
+      " skipped=" + d.pubnubPublishSkipped +
+      " backoffUntil=" + (sync.pubnubBackoffUntil > Date.now() ? Math.ceil((sync.pubnubBackoffUntil - Date.now()) / 1000) + "s" : "-") +
+      (d.pubnubPubLastError ? " err=" + d.pubnubPubLastError : ""));
+    lines.push("pubnubSubscribe count=" + d.pubnubSubCount + " ok=" + d.pubnubSubOk +
+      " err=" + d.pubnubSubErr + " msgs=" + d.pubnubSubMsgs +
+      " last=" + agoText(d.pubnubSubLastAt) + " status=" + d.pubnubSubLastStatus +
+      " timetoken=" + d.pubnubTimetoken + " live=" + !!sync.pubnubLive +
+      (d.pubnubSubLastError ? " err=" + d.pubnubSubLastError : ""));
+    lines.push("pubnubHistory count=" + d.pubnubHistCount + " ok=" + d.pubnubHistOk +
+      " err=" + d.pubnubHistErr + " msgs=" + d.pubnubHistMsgs +
+      " last=" + agoText(d.pubnubHistLastAt) + " status=" + d.pubnubHistLastStatus +
+      (d.pubnubHistLastError ? " err=" + d.pubnubHistLastError : ""));
+    lines.push("pubnubPresence sent=" + d.pubnubPresenceSent + " ok=" + d.pubnubPresenceOk +
+      " err=" + d.pubnubPresenceErr);
     lines.push("heartbeat count=" + d.heartbeats + " last=" + agoText(d.lastHeartbeatAt));
     lines.push("lastError=" + (d.lastError || "-"));
     return lines.join("\n");
@@ -1093,6 +1145,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function syncPresenceTopic(id) { return "catan-sync-" + sync.room + "/presence/" + id; }
   function ntfyStateTopic() { return "catan-sync-" + sync.room; }
   function ntfyPresenceTopic() { return "catan-sync-" + sync.room + "-presence"; }
+  function pubnubStateChannel(room) { return "catan-sync-" + (room || sync.room); }
+  function pubnubPresenceChannel(room) { return "catan-sync-" + (room || sync.room) + "-presence"; }
   function syncHash(str) {
     var h1 = 5381, h2 = 52711;
     for (var i = 0; i < str.length; i++) {
@@ -1164,21 +1218,25 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     try { return Promise.resolve(bytesToUtf8(bytes)); }
     catch (e2) { return Promise.reject(e2); }
   }
-  /* Status is Live when EITHER transport is up; announce only once. */
+  /* Transport-up is NOT Live: Live only once a viewer has applied host
+     state, or the host has actually seen a viewer's presence. */
   function refreshSyncStatus(gen, role) {
     if (gen !== sync.generation || !sync.room) return;
     sync.ntfyLive = !!(sync.ntfySseOpen || sync.ntfyPollOk || sync.ntfyPostOk);
-    sync.transportLive = !!(sync.mqttLive || sync.ntfyLive);
-    if (sync.transportLive) {
+    sync.pubnubLive = !!(sync.pubnubSubOk || sync.pubnubHistOk || sync.pubnubPubOk);
+    sync.transportLive = !!(sync.mqttLive || sync.ntfyLive || sync.pubnubLive);
+    var peerLive = role === "viewer" ? !!sync.received : activeViewerCount() > 0;
+    if (peerLive) {
       sync.status = "live";
       if (!sync.announced) {
         sync.announced = true;
         showToast(role === "host"
-          ? ("Sharing room " + sync.room + " — waiting for viewers")
-          : ("Room " + sync.room + " transport connected — waiting for host board"));
+          ? ("Viewer connected to room " + sync.room)
+          : ("Connected to Host! Live syncing…"));
       }
-    } else if (sync.status === "live") {
-      sync.status = "connecting";
+    } else if (sync.status === "live" || sync.status === "error") {
+      sync.status = sync.transportLive ? "connecting" : sync.status;
+      if (sync.status === "live") sync.status = "connecting";
     }
     if (role === "viewer") rtc.viewerConnected = !!(sync.received && sync.transportLive);
     updateSyncUI();
@@ -1211,6 +1269,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (typeof msg.sentAt === "number") sync.lastSentAt = msg.sentAt;
     sync.lastAppliedAt = Date.now();
     sync.diag.applied++;
+    sync.announced = true;
     sync.status = "live";
     sync.transportLive = true;
     rtc.viewerConnected = true;
@@ -1325,6 +1384,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
     }
     publishNtfyState(payloadObj, payload, syncHash(JSON.stringify(state)),
+      sync.generation, forceNtfy);
+    publishPubNubState(payloadObj, payload, syncHash(JSON.stringify(state)),
       sync.generation, forceNtfy);
   }
   function broadcastStateToPeers() { publishSyncState(false); }
@@ -1542,6 +1603,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
     }
     publishNtfyPresence(sync.generation, false);
+    publishPubNubPresence(sync.generation, false);
   }
 
   /* Viewer: reassemble chunked state envelopes. Returns the completed
@@ -1599,7 +1661,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (env.k === "stop") {
       if (typeof env.seq === "number" && env.hostId === sync.lastHostId && env.seq < sync.lastSeq) return;
       rtc.viewerConnected = false;
-      if (sync.status === "live" && !sync.mqttLive) sync.status = "connecting";
+      sync.received = false; // else refreshSyncStatus resurrects Live
+      sync.announced = false;
+      sync.status = "connecting";
       showToast("Host stopped sharing.");
       updateSyncUI();
       renderAll();
@@ -1616,7 +1680,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (env.k === "presence") sync.viewers[env.clientId] = Date.now();
     else if (env.k === "leave") delete sync.viewers[env.clientId];
     else return;
-    if (activeViewerCount() !== before) updateSyncUI();
+    if (activeViewerCount() !== before) refreshSyncStatus(gen, "host");
+    else updateSyncUI();
   }
   /* One ntfy message (SSE data or one poll line) -> envelope dispatch. */
   function handleNtfyRawMessage(outer, gen, role, collect) {
@@ -1790,6 +1855,322 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }, 5000);
   }
 
+
+  /* ---- PubNub REST transport (parallel, plain HTTPS GETs, demo keys) ---- */
+  function pubnubFetch(url, timeoutMs, track) {
+    if (typeof AbortController === "undefined") return fetch(url, { method: "GET", cache: "no-store" });
+    var ctrl = new AbortController();
+    if (track) sync.pubnubControllers.push(ctrl);
+    var timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs || 10000);
+    function done() {
+      clearTimeout(timer);
+      var i = sync.pubnubControllers.indexOf(ctrl);
+      if (i >= 0) sync.pubnubControllers.splice(i, 1);
+    }
+    return fetch(url, { method: "GET", cache: "no-store", signal: ctrl.signal })
+      .then(function (res) { done(); return res; },
+            function (err) { done(); throw err; });
+  }
+  /* Publish one envelope as a JSON string in the URL path (GET only). */
+  function pubnubPublish(channel, env, kind) {
+    var url = PUBNUB_BASE + "/publish/demo/demo/0/" +
+      encodeURIComponent(channel) + "/0/" +
+      encodeURIComponent(JSON.stringify(JSON.stringify(env)));
+    sync.diag.pubnubPub++;
+    sync.diag.pubnubPubLastAt = Date.now();
+    sync.diag.pubnubLastUrlLen = url.length;
+    if (kind === "presence") sync.diag.pubnubPresenceSent++;
+    diagTouch();
+    return pubnubFetch(url, 10000, false).then(function (res) {
+      sync.diag.pubnubPubLastStatus = res.status;
+      if (!res.ok) throw new Error("pubnub HTTP " + res.status);
+      return res.text().then(function (text) {
+        var body = null;
+        try { body = JSON.parse(text); } catch (e) {}
+        // Success: [1,"Sent","<timetoken>"]; failure: [0,"...","..."]
+        if (Array.isArray(body) && body[0] !== 1) {
+          throw new Error("pubnub publish rejected: " + String(body[1] || text).slice(0, 120));
+        }
+        sync.diag.pubnubPubOk++;
+        sync.diag.pubnubPubLastError = "";
+        if (kind === "presence") sync.diag.pubnubPresenceOk++;
+        if (kind === "state") sync.diag.pubnubChunksSent++;
+        sync.pubnubPubOk = true;
+        sync.pubnubLastOkAt = Date.now();
+        diagTouch();
+        return res;
+      });
+    }).catch(function (err) {
+      sync.diag.pubnubPubErr++;
+      if (kind === "presence") sync.diag.pubnubPresenceErr++;
+      var msg = String((err && err.message) || err);
+      sync.diag.pubnubPubLastError = msg;
+      if (!/pubnub HTTP/.test(msg) && sync.diag.pubnubPubLastStatus === "-") {
+        sync.diag.pubnubPubLastStatus = "fetch-error";
+      }
+      sync.pubnubPubOk = false;
+      diagErr("pubnubPublish " + (kind || channel), err);
+      throw err;
+    });
+  }
+
+  /* Host: chunked compressed state, same envelope as ntfy so the viewer
+     reassembly/apply path is shared. Deduped like ntfy (heartbeat repost
+     only after 55 s), bursts coalesce, backoff queues instead of dropping. */
+  function publishPubNubState(payloadObj, payload, hash, gen, force) {
+    if (typeof fetch === "undefined" || !sync.room) return;
+    var now = Date.now();
+    var initial = force === true || force === "initial";
+    var heartbeat = force === "heartbeat";
+    if (!initial && hash === sync.pubnubLastHash &&
+        now - sync.pubnubLastPublishAt < (heartbeat ? 55000 : 9000)) {
+      sync.diag.pubnubPublishSkipped++; diagTouch(); return;
+    }
+    sync.pubnubPending = {
+      payload: payload, hash: hash, seq: payloadObj.seq,
+      room: sync.room, hostId: sync.hostId, gen: gen,
+      force: initial, bypassBackoff: initial
+    };
+    if (now < sync.pubnubBackoffUntil && !initial) {
+      sync.diag.pubnubPublishSkipped++;
+      schedulePubNubRetry();
+      diagTouch(); return;
+    }
+    if (!sync.pubnubPublishBusy) processPubNubPublishQueue();
+  }
+  function schedulePubNubRetry() {
+    if (sync.pubnubRetryTimer) return;
+    sync.pubnubRetryTimer = setTimeout(function () {
+      sync.pubnubRetryTimer = null;
+      if (!sync.pubnubPublishBusy) processPubNubPublishQueue();
+    }, Math.max(250, sync.pubnubBackoffUntil - Date.now() + 250));
+  }
+  function processPubNubPublishQueue() {
+    var job = sync.pubnubPending;
+    sync.pubnubPending = null;
+    if (!job) { sync.pubnubPublishBusy = false; return; }
+    if (Date.now() < sync.pubnubBackoffUntil && !job.bypassBackoff) {
+      sync.pubnubPending = job; sync.pubnubPublishBusy = false;
+      schedulePubNubRetry();
+      return;
+    }
+    sync.pubnubPublishBusy = true;
+    var token = ++sync.pubnubPublishToken;
+    if (job.gen !== sync.generation || job.room !== sync.room) {
+      processPubNubPublishQueue();
+      return;
+    }
+    if (!job.force && job.hash === sync.pubnubLastHash &&
+        Date.now() - sync.pubnubLastPublishAt < 9000) {
+      processPubNubPublishQueue();
+      return;
+    }
+    compressText(job.payload).then(function (packed) {
+      var chunks = [];
+      for (var i = 0; i < packed.data.length; i += PUBNUB_CHUNK_CHARS) {
+        chunks.push(packed.data.slice(i, i + PUBNUB_CHUNK_CHARS));
+      }
+      if (!chunks.length) chunks.push("");
+      sync.diag.pubnubLastParts = chunks.length;
+      var chain = Promise.resolve();
+      chunks.forEach(function (chunk, idx) {
+        chain = chain.then(function () {
+          if (job.gen !== sync.generation) throw new Error("superseded");
+          return pubnubPublish(pubnubStateChannel(job.room), {
+            v: 1, k: "state", room: job.room, hostId: job.hostId,
+            seq: job.seq, part: idx, parts: chunks.length,
+            enc: packed.enc, ts: Date.now(), data: chunk
+          }, "state");
+        });
+      });
+      return chain;
+    }).then(function () {
+      if (job.gen !== sync.generation) return;
+      sync.pubnubLastHash = job.hash;
+      sync.pubnubLastPublishAt = Date.now();
+      sync.pubnubPubOk = true;
+      sync.pubnubLastOkAt = Date.now();
+      refreshSyncStatus(job.gen, "host");
+    }).catch(function (err) {
+      if (job.gen !== sync.generation) return;
+      var msg = String(err && err.message || err);
+      if (msg !== "superseded") {
+        diagErr("pubnubPublish", err);
+        sync.pubnubBackoffUntil = Date.now() + (msg.indexOf("429") >= 0 ? 60000 : 15000);
+        sync.pubnubPubOk = false;
+        refreshSyncStatus(job.gen, "host");
+      }
+    }).then(function () {
+      if (token === sync.pubnubPublishToken) {
+        sync.pubnubPublishBusy = false;
+        processPubNubPublishQueue();
+      }
+    });
+  }
+
+  function publishPubNubPresence(gen, leave, roomOverride) {
+    if (typeof fetch === "undefined" || !(roomOverride || sync.room)) return;
+    var now = Date.now();
+    if (!leave && !roomOverride && now - sync.pubnubLastPresenceAt < 25000) return;
+    if (!roomOverride) sync.pubnubLastPresenceAt = now;
+    pubnubPublish(pubnubPresenceChannel(roomOverride), {
+      v: 1, k: leave ? "leave" : "presence", room: roomOverride || sync.room,
+      clientId: sync.clientId, ts: now
+    }, "presence").then(function () {
+      if (gen !== sync.generation) return;
+      sync.pubnubLastOkAt = Date.now();
+      refreshSyncStatus(gen, "viewer");
+    }).catch(function () { /* diag already recorded in pubnubPublish */ });
+  }
+
+  /* One PubNub message (object or JSON string) -> shared envelope dispatch.
+     collect: history batch, apply only newest complete state (caller). */
+  function handlePubNubMessage(raw, gen, role, collect, fromHistory) {
+    if (gen !== sync.generation || raw === null || raw === undefined) return;
+    var env = raw;
+    if (typeof raw === "string") {
+      try { env = JSON.parse(raw); } catch (e) { sync.diag.rejectedInvalid++; diagErr("pubnubEnvelopeJSON", e); return; }
+    }
+    if (!env || typeof env !== "object") { sync.diag.rejectedInvalid++; diagTouch(); return; }
+    sync.pubnubLastOkAt = Date.now();
+    if (fromHistory && typeof env.ts === "number") {
+      // History can hold old sessions: presence must be fresh, state recent.
+      var age = Date.now() - env.ts;
+      if ((env.k === "presence" || env.k === "leave") && age > 90000) return;
+      if (env.k === "state" && age > 600000) { sync.diag.rejectedStale++; diagTouch(); return; }
+    }
+    if (role === "host") { handleNtfyPresenceEnvelope(env, gen); return; }
+    if (collect) {
+      if (env.k === "state") {
+        if (env.room !== sync.room) { sync.diag.rejectedRoom++; diagTouch(); return; }
+        var done = feedNtfyStateEnvelope(env);
+        if (done) collect.push(done);
+      } else {
+        handleNtfyStateEnvelope(env, gen);
+      }
+    } else {
+      handleNtfyStateEnvelope(env, gen);
+    }
+  }
+
+  function pubnubHistory(gen, role) {
+    var channel = role === "host" ? pubnubPresenceChannel() : pubnubStateChannel();
+    var url = PUBNUB_BASE + "/v2/history/sub-key/demo/channel/" +
+      encodeURIComponent(channel) + "?count=20";
+    sync.diag.pubnubHistCount++;
+    sync.diag.pubnubHistLastAt = Date.now();
+    diagTouch();
+    return pubnubFetch(url, 10000, true).then(function (res) {
+      sync.diag.pubnubHistLastStatus = res.status;
+      if (!res.ok) throw new Error("pubnub HTTP " + res.status);
+      return res.text();
+    }).then(function (text) {
+      if (gen !== sync.generation) return;
+      var data;
+      try { data = JSON.parse(text); } catch (e) { throw new Error("pubnub history JSON: " + e.message); }
+      var items = [];
+      if (data && Array.isArray(data.messages)) items = data.messages;
+      else if (Array.isArray(data) && Array.isArray(data[0])) items = data[0];
+      sync.diag.pubnubHistOk++;
+      sync.diag.pubnubHistMsgs = items.length;
+      sync.diag.pubnubHistLastError = "";
+      sync.pubnubHistOk = true;
+      sync.pubnubLastOkAt = Date.now();
+      refreshSyncStatus(gen, role);
+      var collect = role === "viewer" ? [] : null;
+      items.forEach(function (item) {
+        var raw = (item && typeof item === "object" && "message" in item) ? item.message : item;
+        handlePubNubMessage(raw, gen, role, collect, true);
+      });
+      if (collect && collect.length) {
+        collect.sort(function (a, b) { return ((a.ts || 0) - (b.ts || 0)) || (a.seq - b.seq); });
+        decodeAndApplyNtfyState(collect[collect.length - 1], gen);
+      }
+      diagTouch();
+    }).catch(function (err) {
+      if (gen !== sync.generation) return;
+      sync.diag.pubnubHistErr++;
+      sync.diag.pubnubHistLastError = String((err && err.message) || err);
+      if (!/pubnub HTTP/.test(sync.diag.pubnubHistLastError)) {
+        sync.diag.pubnubHistLastStatus = "fetch-error";
+      }
+      sync.pubnubHistOk = false;
+      diagErr("pubnubHistory", err);
+      refreshSyncStatus(gen, role);
+    });
+  }
+
+  /* Long-poll subscribe loop. Timetoken 0 first (returns current timetoken,
+     no replay; history covers the backlog), then each response's timetoken.
+     Errors back off and retry while this generation is current; stop/restart
+     aborts the in-flight request via stopPubNubTransports(). */
+  function pubnubSubscribeLoop(gen, role, timetoken, failStreak) {
+    if (gen !== sync.generation || !sync.room || typeof fetch === "undefined") return;
+    var channel = role === "host" ? pubnubPresenceChannel() : pubnubStateChannel();
+    var url = PUBNUB_BASE + "/subscribe/demo/" + encodeURIComponent(channel) +
+      "/0/" + encodeURIComponent(String(timetoken || "0"));
+    sync.diag.pubnubSubCount++;
+    sync.diag.pubnubSubLastAt = Date.now();
+    sync.diag.pubnubTimetoken = String(timetoken || "0");
+    diagTouch();
+    pubnubFetch(url, 35000, true).then(function (res) {
+      sync.diag.pubnubSubLastStatus = res.status;
+      if (!res.ok) throw new Error("pubnub HTTP " + res.status);
+      return res.text();
+    }).then(function (text) {
+      if (gen !== sync.generation) return;
+      var data;
+      try { data = JSON.parse(text); } catch (e) { throw new Error("pubnub subscribe JSON: " + e.message); }
+      var msgs = (Array.isArray(data) && Array.isArray(data[0])) ? data[0] : [];
+      var nextTt = (Array.isArray(data) && data[1]) ? String(data[1]) : String(timetoken || "0");
+      sync.diag.pubnubSubOk++;
+      sync.diag.pubnubSubMsgs += msgs.length;
+      sync.diag.pubnubSubLastError = "";
+      sync.diag.pubnubTimetoken = nextTt;
+      sync.pubnubSubOk = true;
+      sync.pubnubLastOkAt = Date.now();
+      refreshSyncStatus(gen, role);
+      msgs.forEach(function (raw) { handlePubNubMessage(raw, gen, role, null, false); });
+      diagTouch();
+      pubnubSubscribeLoop(gen, role, nextTt, 0);
+    }).catch(function (err) {
+      if (gen !== sync.generation) return;
+      sync.diag.pubnubSubErr++;
+      var msg = String((err && err.message) || err);
+      sync.diag.pubnubSubLastError = msg;
+      if (!/pubnub HTTP/.test(msg)) sync.diag.pubnubSubLastStatus = "fetch-error";
+      sync.pubnubSubOk = false;
+      diagErr("pubnubSubscribe", err);
+      refreshSyncStatus(gen, role);
+      var delay = Math.min(15000, 2000 * Math.pow(2, Math.min(failStreak || 0, 3)));
+      setTimeout(function () {
+        if (gen === sync.generation) pubnubSubscribeLoop(gen, role, timetoken, (failStreak || 0) + 1);
+      }, delay);
+    });
+  }
+
+  function stopPubNubTransports() {
+    var ctrls = sync.pubnubControllers;
+    sync.pubnubControllers = [];
+    ctrls.forEach(function (c) { try { c.abort(); } catch (e) {} });
+    if (sync.pubnubRetryTimer) { clearTimeout(sync.pubnubRetryTimer); sync.pubnubRetryTimer = null; }
+    sync.pubnubLive = false;
+    sync.pubnubSubOk = false;
+    sync.pubnubHistOk = false;
+    sync.pubnubPubOk = false;
+    sync.pubnubPending = null;
+    sync.pubnubPublishBusy = false;
+    sync.pubnubPublishToken++;
+  }
+
+  function startPubNub(gen, role) {
+    stopPubNubTransports();
+    if (typeof fetch === "undefined") return;
+    pubnubHistory(gen, role);
+    pubnubSubscribeLoop(gen, role, "0", 0);
+    if (role === "viewer") publishPubNubPresence(gen, false);
+  }
+
   function endSyncClients() {
     for (var i = 0; i < sync.clients.length; i++) {
       try { sync.clients[i].end(true); } catch (e) {}
@@ -1824,6 +2205,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.ntfyLastPublishAt = 0;
     sync.ntfyBackoffUntil = 0;
     sync.ntfyLastPresenceAt = 0;
+    sync.pubnubLastHash = "";
+    sync.pubnubLastPublishAt = 0;
+    sync.pubnubBackoffUntil = 0;
+    sync.pubnubLastPresenceAt = 0;
     try { localStorage.setItem(SYNC_ROOM_KEY, JSON.stringify({ role: role, room: room })); } catch (e) {}
     updateSyncUI();
 
@@ -1839,13 +2224,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         publishSyncPresence();
       }
       updateSyncUI();
-      if (!sync.mqttLive && !sync.ntfyLive &&
+      if (!sync.mqttLive && !sync.ntfyLive && !sync.pubnubLive &&
           Date.now() - sync.startedAt > 30000 && sync.status !== "error") {
         sync.status = "error"; // both transports down; retries continue
         updateSyncUI();
       }
     }, 10000);
     startNtfy(gen, role);
+    startPubNub(gen, role);
     if (role === "host") publishSyncState("initial");
 
     loadMqttLib().then(function (mqttLib) {
@@ -1959,17 +2345,22 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.generation++;
     if (sync.heartbeat) { clearInterval(sync.heartbeat); sync.heartbeat = null; }
     stopNtfyTransports();
+    stopPubNubTransports();
     if (typeof fetch !== "undefined" && prevRoom && clearRetained && prevRole === "host") {
       try {
         ntfyPublish("catan-sync-" + prevRoom, JSON.stringify({
           v: 1, k: "stop", room: prevRoom, hostId: sync.hostId, seq: sync.seq, ts: Date.now()
         }), "stop").catch(function () {});
+        pubnubPublish(pubnubStateChannel(prevRoom), {
+          v: 1, k: "stop", room: prevRoom, hostId: sync.hostId, seq: sync.seq, ts: Date.now()
+        }, "stop").catch(function () {});
       } catch (e) {}
     } else if (typeof fetch !== "undefined" && prevRoom && prevRole === "viewer") {
       try {
         ntfyPublish("catan-sync-" + prevRoom + "-presence", JSON.stringify({
           v: 1, k: "leave", room: prevRoom, clientId: sync.clientId, ts: Date.now()
         }), "presence").catch(function () {});
+        publishPubNubPresence(sync.generation, true, prevRoom);
       } catch (e) {}
     }
     if (clearRetained && rtc.role === "host" && sync.room) {
@@ -1998,8 +2389,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.received = false;
     sync.viewers = {};
     sync.mqttLive = false;
+    sync.transportLive = false;
     sync.lastStateHash = "";
     sync.ntfyLastHash = "";
+    sync.pubnubLastHash = "";
     try { localStorage.removeItem(SYNC_ROOM_KEY); } catch (e) {}
   }
 
@@ -2041,6 +2434,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     parts.push("MQTT " + syncConnectedCount() + "/" + SYNC_BROKERS.length);
     parts.push("ntfy SSE " + (sync.ntfySseOpen ? "open" : "closed"));
     parts.push("poll " + sync.diag.pollLastStatus + "/" + sync.diag.pollLastMsgs + "msg");
+    parts.push("pubnub sub " + sync.diag.pubnubSubLastStatus + "/" + sync.diag.pubnubSubMsgs +
+      "msg hist " + sync.diag.pubnubHistLastStatus + "/" + sync.diag.pubnubHistMsgs + "msg");
     if (rtc.role === "host") parts.push("publish " + sync.diag.postStateLastMethod + " " + sync.diag.postStateLastStatus);
     return parts.join(", ");
   }
@@ -2082,7 +2477,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var existing = $("viewerRoomInput");
     if (existing) sync.draftCode = existing.value;
     var html = '<div data-sync-modal="1" data-sync-key="' + esc(rtc.role + ":" + sync.room) + '"><h3 class="modal-title">📡 Live Sync (Room Code)</h3>';
-    html += '<p style="margin:0 0 10px; font-size:12px; color:var(--muted);">Works across different networks — no copy-pasting long codes. Needs internet on both devices (syncs over MQTT and HTTPS in parallel). Anyone with the room code can view this board (including hands), so share it only with your players.</p>';
+    html += '<p style="margin:0 0 10px; font-size:12px; color:var(--muted);">Works across different networks — no copy-pasting long codes. Needs internet on both devices (syncs over MQTT, HTTPS and PubNub in parallel). Anyone with the room code can view this board (including hands), so share it only with your players.</p>';
 
     if (rtc.role === "viewer") {
       html += '<div class="sync-step">';
