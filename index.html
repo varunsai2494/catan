@@ -958,8 +958,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     "https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js"
   ];
   var SYNC_ROOM_KEY = "catan_sync_room_v1";
-  var SYNC_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // saved lobby resume window
-  var SYNC_RESUME_WAIT_MS = 2 * 60 * 1000; // resumed viewer with no host state = stale
   var NTFY_BASE = "https://ntfy.sh";
   var NTFY_CHUNK_CHARS = 2000; // data chars/chunk; URL-encoded envelope stays ~<2.6 KB for GET publish
   /* PubNub REST (demo keys, plain GETs only): live diag showed fetch POST
@@ -1003,8 +1001,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     libPromise: null,
     generation: 0,         // invalidates stale async connects after stop/restart
     draftCode: "",
-    resumedSession: false, // restored from localStorage on boot
-    sessionSavedAt: 0,
     announced: false,
     startedAt: 0,
     mqttLive: false,
@@ -1370,29 +1366,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
     return { size: size, started: false, slots: slots };
   }
-  function clearSavedSyncSession() {
-    try { localStorage.removeItem(SYNC_ROOM_KEY); } catch (e) {}
-  }
   function persistSyncSession() {
-    if (!sync.room) { clearSavedSyncSession(); return; }
-    sync.sessionSavedAt = Date.now();
     try {
       localStorage.setItem(SYNC_ROOM_KEY, JSON.stringify({
         role: rtc.role, room: sync.room, slot: sync.mySlot,
-        savedAt: sync.sessionSavedAt,
         lobby: rtc.role === "host" ? sync.lobby : undefined
       }));
     } catch (e) {}
-  }
-  /* "Active" means really in a lobby: hosting, or a viewer that has
-     actually received host state. A resumed viewer still waiting for a
-     (possibly long-gone) host is NOT active — Create Lobby must stay
-     available instead of trapping the user behind Disconnect. */
-  function isSyncSessionActive() {
-    return !!sync.room && (rtc.role === "host" || !!sync.received);
-  }
-  function isStaleViewerSession() {
-    return rtc.role === "viewer" && !!sync.room && !sync.received;
   }
   function sanitizePublicLog(log) {
     return asArr(log).map(function (line) {
@@ -1982,7 +1962,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     resolvePendingBuild();
     var first = !sync.received;
     sync.received = true;
-    persistSyncSession(); // connected: refresh the resume window
     if (first) {
       showToast("Connected to Host! Live syncing…");
       if (sync.mySlot !== null) closeModal(); else renderSyncModal();
@@ -2013,7 +1992,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!syncModalOpen()) return;
     var box = $("modalBox");
     var marker = box ? box.querySelector("[data-sync-modal]") : null;
-    var key = rtc.role + ":" + sync.room + ":" + sync.mySlot + ":" + (sync.received ? "rx" : "wait") + ":" +
+    var key = rtc.role + ":" + sync.room + ":" + sync.mySlot + ":" +
       (sync.lobby ? claimedCount() + "/" + sync.lobby.size + (sync.lobby.started ? "s" : "") : "-");
     if (marker && marker.getAttribute("data-sync-key") === key && $("syncDiag")) {
       var st = $("syncStatusLine");
@@ -2955,8 +2934,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.lastHostId = "";
     sync.viewers = {};
     sync.announced = false;
-    sync.resumedSession = !!opts.resumed;
-    sync.sessionSavedAt = opts.savedAt || Date.now();
     sync.startedAt = Date.now();
     sync.mqttLive = false;
     sync.transportLive = false;
@@ -3003,15 +2980,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         scheduleBotTurn(); // resume/reconnect safety net
       } else {
         publishSyncPresence();
-        if (sync.resumedSession && !sync.received &&
-            Date.now() - sync.startedAt > SYNC_RESUME_WAIT_MS) {
-          var staleRoom = sync.room;
-          stopSync(false);
-          showToast("Old lobby " + staleRoom + " didn't respond — cleared it. You can create a new lobby.");
-          renderAll();
-          if (syncModalOpen()) renderSyncModal();
-          return;
-        }
       }
       updateSyncUI();
       if (!sync.mqttLive && !sync.ntfyLive && !sync.pubnubLive &&
@@ -3188,8 +3156,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.privateData = null;
     sync.privateStartedFor = null;
     sync.room = "";
-    sync.resumedSession = false;
-    sync.sessionSavedAt = 0;
     sync.status = "idle";
     sync.received = false;
     sync.viewers = {};
@@ -3198,17 +3164,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.lastStateHash = "";
     sync.ntfyLastHash = "";
     sync.pubnubLastHash = "";
-    clearSavedSyncSession();
+    try { localStorage.removeItem(SYNC_ROOM_KEY); } catch (e) {}
   }
 
   function hostStartSharing() {
-    if (!state) { showToast("Start a game first, then create a lobby."); return; }
+    if (!state) { showToast("Start a game first, then share it."); return; }
     if (rtc.role === "host" && sync.room) { renderSyncModal(); return; }
-    if (isSyncSessionActive()) {
-      showToast("You are in room " + sync.room + " — disconnect from it before creating your own lobby.");
-      renderSyncModal(); return;
-    }
-    if (isStaleViewerSession()) stopSync(false); // waiting on a dead room: replace it
     var sel = $("lobbySizeSelect");
     var size = sel ? Number(sel.value) : (sync.lobbySizeDraft || state.players.length);
     startSync("host", generateRoomCode(), { lobbySize: size });
@@ -3221,7 +3182,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     renderSyncModal();
   }
   function viewerJoinRoom(raw) {
-    if (isStaleViewerSession()) stopSync(false); // replace a dead waiting session
     if (sync.room) {
       showToast(rtc.role === "host"
         ? ("You are hosting room " + sync.room + " as " + playerName(0) + " — stop sharing before joining another lobby.")
@@ -3235,31 +3195,20 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     renderSyncModal();
   }
   function disconnectViewerMode() {
-    var room = sync.room;
     stopSync(false);
-    showToast(room ? ("Disconnected from room " + room + ". Create or join a lobby below.")
-      : "Disconnected. Create or join a lobby below.");
+    showToast("Exited Viewer Mode.");
+    closeModal();
     renderAll();
-    renderSyncModal();
   }
   function resumeSyncOnBoot() {
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem(SYNC_ROOM_KEY) || "null"); } catch (e) {}
-    if (!saved) return;
-    var age = typeof saved.savedAt === "number" ? Date.now() - saved.savedAt : Infinity;
-    var valid = saved.room && normalizeRoomCode(saved.room).length === 6 &&
-      age >= 0 && age <= SYNC_SESSION_TTL_MS &&
-      (saved.role === "viewer" || (saved.role === "host" && !!state)) &&
-      (saved.slot === null || saved.slot === undefined ||
-        (typeof saved.slot === "number" && saved.slot >= 0 && saved.slot <= 3));
-    if (!valid) { clearSavedSyncSession(); return; } // stale/legacy/expired: start clean
+    if (!saved || !saved.room || normalizeRoomCode(saved.room).length !== 6) return;
     if (saved.role === "viewer") {
       startSync("viewer", normalizeRoomCode(saved.room),
-        { slot: typeof saved.slot === "number" && saved.slot > 0 ? saved.slot : null,
-          resumed: true, savedAt: saved.savedAt });
-    } else {
-      startSync("host", normalizeRoomCode(saved.room),
-        { lobby: saved.lobby || null, resumed: true, savedAt: saved.savedAt });
+        { slot: typeof saved.slot === "number" ? saved.slot : null });
+    } else if (saved.role === "host" && state) {
+      startSync("host", normalizeRoomCode(saved.room), { lobby: saved.lobby || null });
     }
   }
 
@@ -3322,7 +3271,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!btn) return;
     if (rtc.role === "viewer") {
       btn.className = "sync-btn viewer";
-      btn.textContent = !sync.received ? ("⚠ " + (sync.room || "Waiting"))
+      btn.textContent = !sync.received ? "👁 Waiting"
         : sync.mySlot !== null ? ("🎮 P" + (sync.mySlot + 1) + (lobbyStarted() ? " Live" : " Lobby"))
         : "👁 Spectator";
     } else if (sync.room) {
@@ -3334,83 +3283,54 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
   }
 
-  function createLobbySectionHtml() {
-    var html = '<div class="sync-step">';
-    html += '<div class="sync-step-title">CREATE LOBBY: Host as Player 1</div>';
-    if (!state) {
-      html += '<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Start a game first (setup screen), then create a lobby for it. You can still join someone else\'s lobby below.</div>';
-      html += '<button type="button" id="hostStartBtn" class="btn-primary" style="width:100%;" disabled>Create Lobby &amp; Room Code</button>';
-    } else {
-      html += '<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Fixed lobby size (including you as Player 1). Remaining players in this game become auto-playing bots — you still only control Player 1.</div>';
-      html += '<label style="font-size:12px;">Lobby size: <select id="lobbySizeSelect" style="padding:6px;">';
-      for (var ls = 2; ls <= state.players.length; ls++) {
-        html += '<option value="' + ls + '"' + (ls === state.players.length ? " selected" : "") + '>' + ls + ' players</option>';
-      }
-      html += '</select></label>';
-      html += '<button type="button" id="hostStartBtn" class="btn-primary" style="width:100%; margin-top:8px;">Create Lobby &amp; Room Code</button>';
-    }
-    html += '</div>';
-    return html;
-  }
-  function joinLobbySectionHtml() {
-    var html = '<div class="sync-step">';
-    html += '<div class="sync-step-title">JOIN: Claim a Player Slot</div>';
-    html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">Enter the host\'s 6-character room code:</div>';
-    html += '<input id="viewerRoomInput" class="sync-room-input" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="32" placeholder="ABC123" value="' + esc(sync.draftCode || "") + '">';
-    html += '<button type="button" id="viewerJoinBtn" class="btn-gold" style="width:100%; margin-top:8px;">Join Lobby</button>';
-    html += '</div>';
-    return html;
-  }
-
   function renderSyncModal() {
     var existing = $("viewerRoomInput");
     if (existing) sync.draftCode = existing.value;
-    var key = rtc.role + ":" + sync.room + ":" + sync.mySlot + ":" +
-      (sync.received ? "rx" : "wait") + ":" +
-      (sync.lobby ? claimedCount() + "/" + sync.lobby.size + (sync.lobby.started ? "s" : "") : "-");
-    var html = '<div data-sync-modal="1" data-sync-key="' + esc(key) + '"><h3 class="modal-title">📡 Live Sync (Room Code)</h3>';
+    var html = '<div data-sync-modal="1" data-sync-key="' + esc(rtc.role + ":" + sync.room) + '"><h3 class="modal-title">📡 Live Sync (Room Code)</h3>';
     html += '<p style="margin:0 0 10px; font-size:12px; color:var(--muted);">Fixed-size lobby: host creates a code for a set number of players, each joiner claims one player slot and plays only that player, seeing only their own hand. Extra joiners spectate read-only. Needs internet (MQTT, HTTPS and PubNub in parallel). Public board data is redacted to counts; hands travel on per-player private channels — but public brokers have no auth, so share the code only with your players.</p>';
 
-    if (rtc.role === "viewer" && sync.room && sync.received) {
-      // Actively joined: Disconnect (with room) is the way out; creating
-      // your own lobby comes after disconnecting.
+    if (rtc.role === "viewer") {
       html += '<div class="sync-step">';
-      html += '<div class="sync-step-title">YOU ARE IN ROOM ' + esc(sync.room) + ' — ' +
-        (sync.mySlot !== null ? "PLAYER " + (sync.mySlot + 1) : "SPECTATOR") + '</div>';
+      html += '<div class="sync-step-title">' + (sync.mySlot !== null ? "PLAYER " + (sync.mySlot + 1) : "SPECTATOR") + ': Room ' + esc(sync.room) + '</div>';
       html += '<div id="syncStatusLine" style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
       html += lobbyRosterHtml();
-      html += '<div style="font-size:12px; color:var(--muted); margin-bottom:8px;">To host your own lobby instead, disconnect from this room first.</div>';
-      html += '<button type="button" id="exitViewerBtn" class="btn-danger" style="width:100%;">Disconnect from Room ' + esc(sync.room) + '</button>';
-      html += '</div>';
-    } else if (isStaleViewerSession()) {
-      // Saved/waiting viewer session with no host state: not joined.
-      // Create is primary; the dead room can be left or replaced.
-      html += '<div class="sync-step">';
-      html += '<div class="sync-step-title">NOT CONNECTED — WAITING ON ROOM ' + esc(sync.room) + '</div>';
-      html += '<div id="syncStatusLine" style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
-      html += '<div style="font-size:12px; color:var(--muted);">This is a saved session from earlier and the host has not responded, so you are not in that lobby. Create your own lobby below, join a different room, or disconnect to clear it.</div>';
-      html += '</div>';
-      html += createLobbySectionHtml();
-      html += joinLobbySectionHtml();
-      html += '<button type="button" id="exitViewerBtn" class="btn-danger" style="width:100%; margin-bottom:8px;">Disconnect from Room ' + esc(sync.room) + '</button>';
-    } else if (rtc.role === "host" && sync.room) {
-      html += '<div class="sync-step">';
-      html += '<div class="sync-step-title">HOSTING ROOM ' + esc(sync.room) + ' — YOU ARE PLAYER 1</div>';
-      html += '<div style="font-size:11px; color:var(--muted);">Tell your players this room code:</div>';
-      html += '<div class="sync-room-code">' + esc(sync.room) + '</div>';
-      html += '<div id="syncStatusLine" style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
-      html += lobbyRosterHtml();
-      if (sync.lobby && !sync.lobby.started) {
-        html += '<button type="button" id="hostStartLobbyBtn" class="btn-emerald" style="width:100%; margin-bottom:8px;">Start Now (bots fill open slots)</button>';
-        html += '<div style="font-size:11px;color:var(--muted);margin-bottom:8px;">Or wait — game unlocks automatically when the lobby is full (' + claimedCount() + '/' + sync.lobby.size + ').</div>';
-      }
-      html += '<button type="button" id="copyRoomBtn" class="btn-ghost" style="width:100%; margin-bottom:8px;">Copy Room Code</button>';
-      html += '<button type="button" id="hostStopBtn" class="btn-danger" style="width:100%;">Stop Hosting Room ' + esc(sync.room) + '</button>';
+      html += '<button type="button" id="exitViewerBtn" class="btn-danger" style="width:100%;">Disconnect</button>';
       html += '</div>';
     } else {
-      // No active session: Create Lobby is the primary action.
-      html += createLobbySectionHtml();
-      html += joinLobbySectionHtml();
+      if (state) {
+        html += '<div class="sync-step">';
+        html += '<div class="sync-step-title">HOST: Share This Board</div>';
+        if (sync.room) {
+          html += '<div style="font-size:11px; color:var(--muted);">Tell your players this room code:</div>';
+          html += '<div class="sync-room-code">' + esc(sync.room) + '</div>';
+          html += '<div id="syncStatusLine" style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
+          html += lobbyRosterHtml();
+          if (sync.lobby && !sync.lobby.started) {
+            html += '<button type="button" id="hostStartLobbyBtn" class="btn-emerald" style="width:100%; margin-bottom:8px;">Start Now (bots fill open slots)</button>';
+            html += '<div style="font-size:11px;color:var(--muted);margin-bottom:8px;">Or wait — game unlocks automatically when the lobby is full (' + claimedCount() + '/' + sync.lobby.size + ').</div>';
+          }
+          html += '<button type="button" id="copyRoomBtn" class="btn-ghost" style="width:100%; margin-bottom:8px;">Copy Room Code</button>';
+          html += '<button type="button" id="hostStopBtn" class="btn-danger" style="width:100%;">Stop Sharing</button>';
+        } else {
+          html += '<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Fixed lobby size (including you as Player 1). Remaining players in this game become auto-playing bots — you still only control Player 1.</div>';
+          html += '<label style="font-size:12px;">Lobby size: <select id="lobbySizeSelect" style="padding:6px;">';
+          for (var ls = 2; ls <= state.players.length; ls++) {
+            html += '<option value="' + ls + '"' + (ls === state.players.length ? " selected" : "") + '>' + ls + ' players</option>';
+          }
+          html += '</select></label>';
+          html += '<button type="button" id="hostStartBtn" class="btn-primary" style="width:100%; margin-top:8px;">Create Lobby &amp; Room Code</button>';
+        }
+        html += '</div>';
+      }
+
+      if (!sync.room) {
+      html += '<div class="sync-step">';
+      html += '<div class="sync-step-title">JOIN: Claim a Player Slot</div>';
+      html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">Enter the host\'s 6-character room code:</div>';
+      html += '<input id="viewerRoomInput" class="sync-room-input" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="32" placeholder="ABC123" value="' + esc(sync.draftCode || "") + '">';
+      html += '<button type="button" id="viewerJoinBtn" class="btn-gold" style="width:100%; margin-top:8px;">Join Lobby</button>';
+      html += '</div>';
+      }
     }
 
     if (sync.room || sync.diag.heartbeats || sync.diag.pollCount || sync.diag.postStateCount) {
@@ -3505,9 +3425,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function createNewGame(cfg) {
-    if (isStaleViewerSession()) stopSync(false); // dead waiting room must not block a local game
     if (sync.room && rtc.role === "viewer") {
-      showToast("Disconnect from room " + sync.room + " before starting a local game.");
+      showToast("Disconnect from the lobby before starting a local game.");
       return;
     }
     var board = generateBoard();
@@ -5559,8 +5478,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       '<div class="sec-label">Activity Log</div>' +
       '<div class="log-list">' + (logs || "No events yet.") + '</div>' +
       '<div style="display:flex; flex-direction:column; gap:8px;">' +
-        (rtc.role === "viewer" && sync.room
-          ? '<button type="button" id="exitViewerBtn" class="btn-danger">Disconnect from Room ' + esc(sync.room) + '</button>' 
+        (rtc.role === "viewer"
+          ? '<button type="button" id="exitViewerBtn" class="btn-danger">Disconnect from Lobby</button>'
           : '<button type="button" id="reshuffleAskBtn" class="btn-gold">Reshuffle Board (Keep Players)</button>' +
             '<div id="reshuffleConfirm" class="confirm-inline hidden"><span>Reset board &amp; progress with same players?</span><div style="display:flex; gap:8px;"><button type="button" id="reshuffleYesBtn" class="btn-danger" style="flex:1;">Yes, Reshuffle</button><button type="button" id="reshuffleNoBtn" class="btn-ghost" style="flex:1;">Cancel</button></div></div>' +
             '<button type="button" id="newGameAskBtn" class="btn-danger">New Game (Setup Screen)</button>' +
