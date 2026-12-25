@@ -843,7 +843,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v32"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v33"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -979,6 +979,21 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       '<rect x="7.2" y="2.2" width="9.6" height="14.6" rx="1.9" fill="#f3e5bd" stroke="#0b1622" stroke-width="1.6"/>' +
       '<rect x="9.1" y="4.1" width="5.8" height="10.8" rx="1.1" fill="none" stroke="#8a6d35" stroke-width="1"/>' +
       '<path d="M12 7.2 L13.8 9.5 L12 11.8 L10.2 9.5 Z" fill="#c9973f"/></svg>';
+  }
+  function devCardStackIcon(w) {
+    w = w || 18;
+    var h = Math.round(w * 0.82);
+    // Same fanned-stack similitude as cardStackIcon, but development
+    // cards: violet/purple frames (knight-card purple) and a shield
+    // emblem with a star on the front card. Resource stack stays cream.
+    return '<svg class="card-stack-icon dev-card-stack-icon" width="' + w + '" height="' + h +
+      '" viewBox="0 0 24 20" aria-hidden="true">' +
+      '<rect x="2.2" y="3.4" width="9.5" height="13.5" rx="1.8" transform="rotate(-14 7 10)" fill="#4e3a7d" stroke="#0b1622" stroke-width="1.5"/>' +
+      '<rect x="12.3" y="3.4" width="9.5" height="13.5" rx="1.8" transform="rotate(14 17 10)" fill="#644a9e" stroke="#0b1622" stroke-width="1.5"/>' +
+      '<rect x="7.2" y="2.2" width="9.6" height="14.6" rx="1.9" fill="#7c5cbf" stroke="#0b1622" stroke-width="1.6"/>' +
+      '<rect x="9" y="4" width="6" height="11" rx="1.1" fill="#efe6ff" stroke="#3d2a63" stroke-width="1"/>' +
+      '<path d="M12 5.6 L14.1 6.4 V9.2 C14.1 11.2 13.2 12.6 12 13.4 C10.8 12.6 9.9 11.2 9.9 9.2 V6.4 Z" fill="#6b4fa1" stroke="#3d2a63" stroke-width="0.7"/>' +
+      '<path d="M12 7.4 L12.55 8.85 L14.1 8.9 L12.85 9.85 L13.3 11.35 L12 10.45 L10.7 11.35 L11.15 9.85 L9.9 8.9 L11.45 8.85 Z" fill="#f3e5bd"/></svg>';
   }
   function formatBundle(bundle) {
     var parts = [];
@@ -5635,7 +5650,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         (mine ? ' 🔒 <small>total</small>' : ' <small>pub</small>') + '</div></div>';
       html += '<div class="sb-stats">' +
         '<span class="sb-stat" title="Resource cards">' + cardStackIcon(17) + ' <b>' + cards + '</b></span>' +
-        '<span class="sb-stat" title="Development cards held">🎴 <b>' + devHeld + '</b></span>' +
+        '<span class="sb-stat" title="Development cards held">' + devCardStackIcon(17) + ' <b>' + devHeld + '</b></span>' +
         '<span class="sb-stat' + (hasLA ? " held" : "") + '" title="Knights opened' + (hasLA ? " · Largest Army +2" : "") + '">⚔ <b>' + p.knightsPlayed + '</b></span>' +
         '<span class="sb-stat' + (hasLR ? " held" : "") + '" title="Longest road length' + (hasLR ? " · Longest Road +2" : "") + '">' + roadIcon(colorHex(p.color), 18) + ' <b>' + roadLen + '</b></span>' +
         '</div>';
@@ -5646,7 +5661,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         for (var m = 0; m < DEV_MINI.length; m++) {
           if (counts[DEV_MINI[m][0]]) parts.push('<span title="' + DEV_MINI[m][2] + '">' + DEV_MINI[m][1] + '×' + counts[DEV_MINI[m][0]] + '</span>');
         }
-        if (parts.length) html += '<div class="sb-devtypes">🎴 ' + parts.join(" · ") + '</div>';
+        if (parts.length) html += '<div class="sb-devtypes">' + devCardStackIcon(15) + ' ' + parts.join(" · ") + '</div>';
       }
       var badges = "";
       if (hasLR) badges += '<span class="mini-badge">' + roadIcon("#fde68a", 16) + ' Longest Road +2</span>';
@@ -5665,7 +5680,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (state.lastEvent && ui.dismissedEventId !== state.lastEvent.id) {
       var ev = state.lastEvent;
       var evIcon = ev.kind === "robber" ? "🚨" : ev.kind === "steal" ? "🃏"
-        : ev.kind === "dev" ? "🎴" : ev.kind === "build" ? "🔨"
+        : ev.kind === "dev" ? devCardStackIcon(17) : ev.kind === "build" ? "🔨"
         : ev.kind === "trade" ? "⇄" : ev.kind === "discard" ? "⚠" : "🎲";
       var evCls = (ev.kind === "robber" || ev.kind === "steal") ? " robber-ev"
         : ev.kind === "dev" ? " dev-ev" : "";
@@ -5753,7 +5768,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         colorHex(p.color) + '"></span>' +
         esc(sync.room ? "Your hand" : p.name + "'s hand") + "</span>" +
       '<span class="ohs-res">' + chips + "</span>" +
-      '<span class="ohs-meta">🎴 ' + devN + " · " + displayVP(pid) +
+      '<span class="ohs-meta">' + devCardStackIcon(16) + ' ' + devN + " · " + displayVP(pid) +
         (canSeePrivateVP(pid) ? " VP total" : " VP") +
         " · tap for actions</span>" +
       (locked ? "" :
@@ -6683,7 +6698,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         '<div style="text-align:center;padding:18px 8px;">' +
         '<div style="font-size:30px;">🔒</div>' +
         '<div style="font-weight:700;margin:6px 0;">' + esc(p.name) + "'s portfolio is private</div>" +
-        '<div style="font-size:13px;color:var(--muted);">' + cardStackIcon(18) + " " + pubCards + ' resource cards · 🎴 ' + pubDev +
+        '<div style="font-size:13px;color:var(--muted);">' + cardStackIcon(18) + " " + pubCards + ' resource cards · ' + devCardStackIcon(17) + ' ' + pubDev +
         ' dev cards · ⚔ ' + p.knightsPlayed + ' knights<br>🏠 ' + p.settlementsLeft +
         ' 🏙 ' + p.citiesLeft + ' ' + roadIcon(colorHex(p.color), 18) + ' ' + p.roadsLeft + ' pieces left · ' +
         calcPublicVP(p.id) + ' public VP</div></div>';
@@ -6813,12 +6828,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       html += '<button type="button" class="build-btn" data-build="road"' + (canRoad ? "" : " disabled") + '><span class="b-title">' + roadIcon(colorHex(p.color), 24) + ' Road (' + p.roadsLeft + ')</span><span class="b-cost">' + esc(roadWhy) + '</span></button>';
       html += '<button type="button" class="build-btn" data-build="settlement"' + (canSettle ? "" : " disabled") + '><span class="b-title">🏠 Settlement (' + p.settlementsLeft + ')</span><span class="b-cost">' + esc(settleWhy) + '</span></button>';
       html += '<button type="button" class="build-btn" data-build="city"' + (canCity ? "" : " disabled") + '><span class="b-title">🏙 City (' + p.citiesLeft + ')</span><span class="b-cost">' + esc(cityWhy) + '</span></button>';
-      html += '<button type="button" class="build-btn" id="buyDevBtn"' + (canDev ? "" : " disabled") + '><span class="b-title">🃏 Dev Card (' + deckCount + ')</span><span class="b-cost">' + esc(devWhy) + '</span></button>';
+      html += '<button type="button" class="build-btn" id="buyDevBtn"' + (canDev ? "" : " disabled") + '><span class="b-title">' + devCardStackIcon(18) + ' Dev Card (' + deckCount + ')</span><span class="b-cost">' + esc(devWhy) + '</span></button>';
       html += '</div></div>';
     }
 
     // Development Cards
-    html += '<div><div class="sec-label">Development Cards (' + p.devCards.length + ')</div>';
+    html += '<div><div class="sec-label">' + devCardStackIcon(17) + ' Development Cards (' + p.devCards.length + ')</div>';
     if (p.devCards.length === 0) {
       html += '<div style="font-size:12px; color:var(--muted);">No development cards yet.</div>';
     } else {
