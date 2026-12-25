@@ -122,6 +122,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .phase-pill.danger { background: rgba(239,68,68,0.2); color: #fca5a5; border-color: rgba(239,68,68,0.5); }
 .phase-pill.gold { background: rgba(245,185,66,0.2); color: #fde68a; border-color: rgba(245,185,66,0.45); }
 .top-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.top-dice { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
+.top-dice .die-svg { width: 21px; height: 21px; display: block; }
+.top-dice-total { font-size: 12px; font-weight: 800; color: var(--gold); min-width: 14px; text-align: center; font-variant-numeric: tabular-nums; }
+@media (max-width: 380px) { .top-dice .die-svg { width: 18px; height: 18px; } .phase-pill { display: none; } }
 .icon-btn { padding: 5px 9px; font-size: 14px; border-radius: 8px; }
 
 /* Public Scoreboard: compact overlay over the top of the map */
@@ -808,6 +812,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       <span id="topPhasePill" class="phase-pill">Setup 1</span>
     </div>
     <div class="top-right">
+      <span id="topDice" class="top-dice" aria-label="Dice"></span>
       <button type="button" id="syncBtn" class="sync-btn" aria-label="Live Sync">📡 Sync</button>
       <button type="button" id="menuBtn" class="icon-btn" aria-label="Menu">⚙</button>
     </div>
@@ -883,7 +888,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v35"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v36"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -5644,8 +5649,28 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     return "Game Over";
   }
 
+  function renderTopDice(d1Override, d2Override, rolling, pop) {
+    var el = $("topDice");
+    if (!el || !state) return;
+    var d1, d2, total = "", cls = "";
+    if (rolling) {
+      d1 = d1Override || 5; d2 = d2Override || 2; cls = "rolling";
+    } else if (state.lastRoll) {
+      d1 = state.lastRoll.d1; d2 = state.lastRoll.d2;
+      total = '<span class="top-dice-total">' + state.lastRoll.total + '</span>';
+      cls = pop ? "pop" : "";
+    } else {
+      d1 = 5; d2 = 2; cls = "idle";
+    }
+    el.innerHTML = dieSvg(d1, cls) + dieSvg(d2, cls) + total;
+    el.setAttribute("aria-label", state.lastRoll && !rolling
+      ? ("Dice " + d1 + " and " + d2 + ", total " + state.lastRoll.total)
+      : "Dice");
+  }
+
   function renderTopBar() {
     var ap = activePlayer();
+    renderTopDice();
     $("topTurnDot").style.background = colorHex(ap.color);
     $("topTurnName").textContent = "Turn " + state.turnNumber + " · " + ap.name + "'s Turn";
     var pill = $("topPhasePill");
@@ -5715,18 +5740,20 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function renderBanners() {
     var html = "";
-    // What just happened — robber, steal, dev card, build, trade, roll.
+    // Brief current-action notice only (robber / steal / dev card).
+    // No last-roll or history band: rolls, builds, trades and past-turn
+    // events are not shown here (no auditing history UI).
     // Personalized where private (card type only for thief/victim/buyer).
-    if (state.lastEvent && ui.dismissedEventId !== state.lastEvent.id) {
+    if (state.lastEvent && ui.dismissedEventId !== state.lastEvent.id &&
+        state.lastEvent.turn === state.turnNumber &&
+        (state.lastEvent.kind === "robber" || state.lastEvent.kind === "steal" ||
+         state.lastEvent.kind === "dev")) {
       var ev = state.lastEvent;
       var evIcon = ev.kind === "robber" ? "🚨" : ev.kind === "steal" ? "🃏"
-        : ev.kind === "dev" ? devCardStackIcon(17) : ev.kind === "build" ? "🔨"
-        : ev.kind === "trade" ? "⇄" : ev.kind === "discard" ? "⚠" : "🎲";
-      var evCls = (ev.kind === "robber" || ev.kind === "steal") ? " robber-ev"
-        : ev.kind === "dev" ? " dev-ev" : "";
+        : devCardStackIcon(17);
+      var evCls = (ev.kind === "robber" || ev.kind === "steal") ? " robber-ev" : " dev-ev";
       html += '<div class="ctx-banner event' + evCls + '"><span>' + evIcon +
-        ' <strong>Turn ' + ev.turn + ':</strong> ' +
-        esc(personalizedEventText()) + '</span>' +
+        ' ' + esc(personalizedEventText()) + '</span>' +
         '<button type="button" id="eventDismissBtn" class="btn-ghost event-dismiss" aria-label="Dismiss event">✕</button></div>';
     }
     if (!sync.room) {
@@ -6222,8 +6249,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       } else {
         d.sub = (ui.buildMode
           ? "Placing " + ui.buildMode + " — tap the board, or end turn"
-          : "Build / trade from your hand, or end turn") +
-          (state.lastRoll ? " · Rolled " + state.lastRoll.total : "");
+          : "Build / trade from your hand, or end turn");
         d.label = "End Turn →";
         d.action = "endTurn"; d.cls = "btn-emerald"; d.disabled = false;
       }
@@ -6263,30 +6289,16 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var w = $("mapTurnWidget");
     if (!w || !state) return;
     renderStickyActionBar(); // keep Roll/Rolling… + phase in sync mid-roll
+    renderTopDice(d1Override, d2Override, rolling, pop); // dice live in the top band, right side
     if (sync.room && !canActFor(activePlayer().id)) {
-      var vBadge = state.lastRoll ? ('<div class="mini-dice-badge">' + dieSvg(state.lastRoll.d1, "") + dieSvg(state.lastRoll.d2, "") + '<span>' + state.lastRoll.total + '</span></div>') : "";
       var waitingFor = !lobbyStarted() ? "Lobby waiting" : ("Waiting for " + activePlayer().name);
-      w.innerHTML = vBadge + '<div class="phase-corner-pill">' + esc(waitingFor) + ' · ' + esc(phaseLabel()) + '</div>';
+      w.innerHTML = '<div class="phase-corner-pill">' + esc(waitingFor) + ' · ' + esc(phaseLabel()) + '</div>';
       return;
     }
-    if (state.phase === "PRE_ROLL" || rolling) {
-      // Dice are display-only here; Roll lives in the sticky action bar
-      // (one primary action, no duplicate buttons over the board).
-      var d1 = d1Override || 5, d2 = d2Override || 2;
-      var cls = rolling ? "rolling" : (pop ? "pop" : "idle");
-      w.innerHTML = '<div class="mini-dice-badge"><div class="dice-pair">' +
-        dieSvg(d1, cls) + dieSvg(d2, cls) + "</div><span>" +
-        (rolling ? "Rolling…" : "Roll below ↓") + "</span></div>";
-      return;
-    }
-    if (state.phase === "MAIN") {
-      var badge = "";
-      if (state.lastRoll) {
-        badge = '<div class="mini-dice-badge">' + dieSvg(state.lastRoll.d1, pop ? "pop" : "") + dieSvg(state.lastRoll.d2, pop ? "pop" : "") + '<span>' + state.lastRoll.total + '</span></div>';
-      }
-      // Single End Turn lives in the sticky action bar; the map widget
-      // only shows the dice result (no duplicate button covering edges).
-      w.innerHTML = badge;
+    if (state.phase === "PRE_ROLL" || rolling || state.phase === "MAIN") {
+      // No dice/history widget over the board: dice are in the top band,
+      // Roll / End Turn live in the sticky action bar (one primary action).
+      w.innerHTML = "";
       return;
     }
     w.innerHTML = '<div class="phase-corner-pill">' + esc(phaseLabel()) + '</div>';
