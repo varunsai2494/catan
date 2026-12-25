@@ -938,7 +938,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v52"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v53"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -1038,22 +1038,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     for (var i = 0; i < COLORS.length; i++) if (COLORS[i].id === cid) return COLORS[i].text;
     return "#fff";
   }
-  /* Shade a #rrggbb colour by factor (<1 darker, >1 lighter). */
-  function shadeColor(hex, f) {
-    var n = parseInt(String(hex).replace("#", ""), 16);
-    if (isNaN(n)) return hex;
-    function ch(v) { return Math.max(0, Math.min(255, Math.round(v * f))); }
-    var r = ch((n >> 16) & 255), g = ch((n >> 8) & 255), b = ch(n & 255);
-    return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
-  }
-  /* Tint toward white by t (0..1), same hue family. */
-  function tintColor(hex, t) {
-    var n = parseInt(String(hex).replace("#", ""), 16);
-    if (isNaN(n)) return hex;
-    function ch(v) { return Math.round(v + (255 - v) * t); }
-    var r = ch((n >> 16) & 255), g = ch((n >> 8) & 255), b = ch(n & 255);
-    return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
-  }
   /* Board roads: raised isometric plank/bar in player colour —
      lit top face, darker side face facing the viewer, end cap,
      plank seams, top highlight and a soft ground shadow. Inset
@@ -1085,17 +1069,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       '" x2="' + (bx + 2).toFixed(1) + '" y2="' + (by + 3.4).toFixed(1) +
       '" stroke="rgba(2,8,16,0.45)" stroke-width="' + ((opts.width || 5.5) + 3.4) +
       '" stroke-linecap="round"/>';
-    // Side face (darker) between top edge and ground edge.
+    // Side face (exact player colour) between top edge and ground edge.
     out += '<polygon points="' +
       pt(aTx + sx * half, aTy + sy * half) + " " + pt(bTx + sx * half, bTy + sy * half) + " " +
       pt(bTx + sx * half, bTy + sy * half + depth) + " " + pt(aTx + sx * half, aTy + sy * half + depth) +
-      '" fill="' + shadeColor(col, 0.8) + '" stroke="' + outline + '" stroke-width="1.3" stroke-linejoin="round"/>';
+      '" fill="' + col + '" stroke="' + outline + '" stroke-width="1.3" stroke-linejoin="round"/>';
     // Far end cap.
     out += '<polygon points="' +
       pt(bTx - nx * half, bTy - ny * half) + " " + pt(bTx + nx * half, bTy + ny * half) + " " +
       pt(bTx + nx * half, bTy + ny * half + depth) + " " + pt(bTx - nx * half, bTy - ny * half + depth) +
-      '" fill="' + shadeColor(col, 0.9) + '" stroke="' + outline + '" stroke-width="1.3" stroke-linejoin="round"/>';
-    // Top face (player colour, lit).
+      '" fill="' + col + '" stroke="' + outline + '" stroke-width="1.3" stroke-linejoin="round"/>';
+    // Top face (exact player colour).
     out += '<polygon class="' + (opts.cls || "board-road") + '" points="' +
       pt(aTx - nx * half, aTy - ny * half) + " " + pt(bTx - nx * half, bTy - ny * half) + " " +
       pt(bTx + nx * half, bTy + ny * half) + " " + pt(aTx + nx * half, aTy + ny * half) +
@@ -1114,8 +1098,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     out += "</g>";
     return out;
   }
-  /* Isometric 3D settlement: house with shaded front/side walls,
-     hip roof (lit front slope, darker side slope), door, window,
+  /* Isometric 3D settlement: house with exact-colour front/side walls and hip roof;
+     3D from outlines, highlight lines and shadow only, door, window,
      ground shadow. Player colour throughout; ~21 wide, base at
      the vertex, clear of neighbouring vertices and tile numbers. */
   function settlementSvg(x, y, col) {
@@ -1123,16 +1107,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var ink = 'stroke="#0b1622" stroke-width="1.6" stroke-linejoin="round"';
     return '<g pointer-events="none">' +
       '<ellipse cx="' + (x + 2) + '" cy="' + (y + 9.6) + '" rx="11.5" ry="3.2" fill="rgba(2,8,16,0.45)"/>' +
-      // Side wall (darker) then front wall (lit player colour).
+      // Side/front walls, both exact player colour.
       '<polygon points="' + P(1, -3) + " " + P(8, -7) + " " + P(8, 5) + " " + P(1, 9) +
-        '" fill="' + shadeColor(col, 0.84) + '" ' + ink + '/>' +
-      '<polygon points="' + P(-9, -3) + " " + P(1, -3) + " " + P(1, 9) + " " + P(-9, 9) +
         '" fill="' + col + '" ' + ink + '/>' +
-      '<polygon points="' + P(-9, -3) + " " + P(-6.4, -3) + " " + P(-6.4, 9) + " " + P(-9, 9) +
-        '" fill="rgba(255,255,255,0.22)"/>' +
-      // Hip roof: side slope darkest, front slope mid, ridge light.
+      // Hip roof: both slopes exact player colour, ridge highlight line.
       '<polygon points="' + P(2.5, -3) + " " + P(9.5, -7) + " " + P(3, -16.5) +
-        '" fill="' + shadeColor(col, 0.82) + '" ' + ink + '/>' +
+        '" fill="' + col + '" ' + ink + '/>' +
       '<polygon points="' + P(-10.5, -3) + " " + P(2.5, -3) + " " + P(3, -16.5) + " " + P(-4, -12.5) +
         '" fill="' + col + '" ' + ink + '/>' +
       '<line x1="' + (x - 4) + '" y1="' + (y - 12.5) + '" x2="' + (x + 3) + '" y2="' + (y - 16.5) +
@@ -1142,13 +1122,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       // Door + lit window on the front wall, small side window.
       '<path d="M' + (x - 5.6) + " " + (y + 9) + " L" + (x - 5.6) + " " + (y + 2.6) +
         " Q" + (x - 4) + " " + (y + 0.8) + " " + (x - 2.4) + " " + (y + 2.6) +
-        " L" + (x - 2.4) + " " + (y + 9) + ' Z" fill="' + shadeColor(col, 0.55) + '" stroke="#0b1622" stroke-width="1.1"/>' +
-      '<rect x="' + (x - 1.2) + '" y="' + (y + 0.6) + '" width="3.4" height="3.8" rx="0.7" fill="' + tintColor(col, 0.68) + '" stroke="#0b1622" stroke-width="1"/>' +
+        " L" + (x - 2.4) + " " + (y + 9) + ' Z" fill="' + col + '" stroke="#0b1622" stroke-width="1.1"/>' +
+      '<rect x="' + (x - 1.2) + '" y="' + (y + 0.6) + '" width="3.4" height="3.8" rx="0.7" fill="' + col + '" stroke="#0b1622" stroke-width="1"/>' +
       '<path d="M' + (x + 0.5) + " " + (y + 0.6) + " L" + (x + 0.5) + " " + (y + 4.4) +
         " M" + (x - 1.2) + " " + (y + 2.5) + " L" + (x + 2.2) + " " + (y + 2.5) +
-        '" stroke="' + shadeColor(col, 0.7) + '" stroke-width="0.8"/>' +
+        '" stroke="' + col + '" stroke-width="0.8"/>' +
       '<polygon points="' + P(4.2, -0.6) + " " + P(6.6, -2) + " " + P(6.6, 1.4) + " " + P(4.2, 2.8) +
-        '" fill="' + tintColor(col, 0.68) + '" stroke="#0b1622" stroke-width="0.9" stroke-linejoin="round"/>' +
+        '" fill="' + col + '" stroke="#0b1622" stroke-width="0.9" stroke-linejoin="round"/>' +
       "</g>";
   }
   /* Isometric 3D city: larger keep/tower with battlements, top
@@ -1159,13 +1139,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var ink = 'stroke="#0b1622" stroke-width="1.7" stroke-linejoin="round"';
     var out = '<g pointer-events="none">' +
       '<ellipse cx="' + (x + 2.5) + '" cy="' + (y + 11) + '" rx="13.5" ry="3.8" fill="rgba(2,8,16,0.5)"/>' +
-      // Side wall (darker) then front wall (lit player colour).
+      // Side/front walls, both exact player colour.
       '<polygon points="' + P(2, -9) + " " + P(10, -14) + " " + P(10, 6) + " " + P(2, 11) +
-        '" fill="' + shadeColor(col, 0.84) + '" ' + ink + '/>' +
-      '<polygon points="' + P(-11, -9) + " " + P(2, -9) + " " + P(2, 11) + " " + P(-11, 11) +
         '" fill="' + col + '" ' + ink + '/>' +
-      '<polygon points="' + P(-11, -9) + " " + P(-7.8, -9) + " " + P(-7.8, 11) + " " + P(-11, 11) +
-        '" fill="rgba(255,255,255,0.22)"/>' +
       // Stone courses on front + side.
       '<path d="M' + (x - 11) + " " + (y - 2) + " L" + (x + 2) + " " + (y - 2) +
         " M" + (x - 11) + " " + (y + 5) + " L" + (x + 2) + " " + (y + 5) +
@@ -1173,9 +1149,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       '<path d="M' + (x + 2) + " " + (y - 2) + " L" + (x + 10) + " " + (y - 7) +
         " M" + (x + 2) + " " + (y + 5) + " L" + (x + 10) + " " + (y) +
         '" stroke="rgba(5,10,18,0.35)" stroke-width="1.1"/>' +
-      // Top slab (iso parallelogram, lightest) + battlements.
+      // Top slab (iso parallelogram, exact player colour) + battlements.
       '<polygon points="' + P(-12, -9) + " " + P(2, -9) + " " + P(11, -14.5) + " " + P(-3, -14.5) +
-        '" fill="' + shadeColor(col, 1.08) + '" ' + ink + '/>';
+        '" fill="' + col + '" ' + ink + '/>';
     // Crenellations along the front and side top edges.
     var fx = [-11.4, -7.6, -3.8, 0];
     for (var i = 0; i < fx.length; i++) {
@@ -1186,22 +1162,22 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     for (var j = 0; j < sxp.length; j++) {
       out += '<polygon points="' + P(sxp[j][0], sxp[j][1]) + " " + P(sxp[j][0] + 2.6, sxp[j][1] - 1.6) + " " +
         P(sxp[j][0] + 2.6, sxp[j][1] + 2.8) + " " + P(sxp[j][0], sxp[j][1] + 4.4) +
-        '" fill="' + shadeColor(col, 0.84) + '" stroke="#0b1622" stroke-width="1.2" stroke-linejoin="round"/>';
+        '" fill="' + col + '" stroke="#0b1622" stroke-width="1.2" stroke-linejoin="round"/>';
     }
     out +=
       // Banner pole + flag in exact player colour, no stripe.
       '<line x1="' + (x - 1) + '" y1="' + (y - 13) + '" x2="' + (x - 1) + '" y2="' + (y - 23) +
-        '" stroke="' + shadeColor(col, 0.55) + '" stroke-width="1.7" stroke-linecap="round"/>' +
+        '" stroke="' + col + '" stroke-width="1.7" stroke-linecap="round"/>' +
       '<polygon points="' + P(-1, -23) + " " + P(7.5, -20.6) + " " + P(-1, -18.2) +
         '" fill="' + col + '" stroke="#0b1622" stroke-width="1.3" stroke-linejoin="round"/>' +
       // Arched door + lit windows.
       '<path d="M' + (x - 7.4) + " " + (y + 11) + " L" + (x - 7.4) + " " + (y + 3.4) +
         " Q" + (x - 5) + " " + (y + 0.8) + " " + (x - 2.6) + " " + (y + 3.4) +
-        " L" + (x - 2.6) + " " + (y + 11) + ' Z" fill="' + shadeColor(col, 0.55) + '" stroke="#0b1622" stroke-width="1.2"/>' +
-      '<rect x="' + (x - 1.4) + '" y="' + (y - 6.4) + '" width="3.2" height="4.4" rx="1.4" fill="' + tintColor(col, 0.68) + '" stroke="#0b1622" stroke-width="1"/>' +
-      '<rect x="' + (x - 9.6) + '" y="' + (y - 6.4) + '" width="3.2" height="4.4" rx="1.4" fill="' + tintColor(col, 0.68) + '" stroke="#0b1622" stroke-width="1"/>' +
+        " L" + (x - 2.6) + " " + (y + 11) + ' Z" fill="' + col + '" stroke="#0b1622" stroke-width="1.2"/>' +
+      '<rect x="' + (x - 1.4) + '" y="' + (y - 6.4) + '" width="3.2" height="4.4" rx="1.4" fill="' + col + '" stroke="#0b1622" stroke-width="1"/>' +
+      '<rect x="' + (x - 9.6) + '" y="' + (y - 6.4) + '" width="3.2" height="4.4" rx="1.4" fill="' + col + '" stroke="#0b1622" stroke-width="1"/>' +
       '<polygon points="' + P(5, -6.4) + " " + P(7.8, -8.2) + " " + P(7.8, -3.6) + " " + P(5, -1.8) +
-        '" fill="' + tintColor(col, 0.68) + '" stroke="#0b1622" stroke-width="0.9" stroke-linejoin="round"/>' +
+        '" fill="' + col + '" stroke="#0b1622" stroke-width="0.9" stroke-linejoin="round"/>' +
       "</g>";
     return out;
   }
