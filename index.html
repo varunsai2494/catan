@@ -267,10 +267,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   stroke: #ef4444; stroke-width: 4.5; fill: none;
   animation: blockedPulse 1.3s ease-in-out infinite;
 }
-/* Soft red tint shading the whole blocked tile (art still visible,
-   number token/label drawn above it stay fully readable) */
-.blocked-tint { fill: rgba(220, 38, 38, 0.30); pointer-events: none; }
-.blocked-tint-core { fill: rgba(185, 28, 28, 0.16); pointer-events: none; }
 @keyframes blockedPulse { 0%,100% { stroke-opacity: 0.95; stroke-width: 4.5; } 50% { stroke-opacity: 0.45; stroke-width: 6.5; } }
 #robberToken {
   transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
@@ -937,7 +933,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v41"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v42"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -6612,11 +6608,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       hexLayer += '<g class="' + (isRobberTarget ? "hex-target" : "") + '" data-hex="' + i + '">';
       hexLayer += '<g clip-path="url(#hc-' + i + ')">' + terrainArt(h) + '</g>';
       if (isRobber) {
-        // Red-tint shading over the tile art only — drawn before the
-        // number token and label, so both stay crisp with no strikethrough.
-        hexLayer += '<polygon points="' + pts + '" class="blocked-tint"/>';
-        var tintPts = hexCorners(h.x, h.y, HEX_R - 10).map(function (c) { return c.x.toFixed(1) + "," + c.y.toFixed(1); }).join(" ");
-        hexLayer += '<polygon points="' + tintPts + '" class="blocked-tint-core"/>';
+        // No tint/wash on the blocked tile — number untouched, no
+        // strikethrough; only the pulsing border marks it here.
         hexLayer += '<polygon points="' + pts + '" class="blocked-border"/>';
       } else {
         hexLayer += '<polygon points="' + pts + '" fill="none" stroke="' + (TERRAIN_STYLE[h.terrain] || {}).outline + '" stroke-width="3.2" class="hex-outline"/>';
@@ -6644,7 +6637,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         hexLayer += pipDots;
         // Robber tile: no strikethrough over the number — token stays
         // fully readable; blocked state is shown by the 3D robber,
-        // its BLOCKED ribbon, red wash and pulsing border.
+        // its BLOCKED ribbon and pulsing border.
       } else {
         hexLayer += '<circle cx="' + tx + '" cy="' + (ty + 2.2) + '" r="14.5" fill="rgba(24,26,20,0.40)"/>';
         hexLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="14.5" fill="url(#tokenGrad)" stroke="#2e2a20" stroke-width="1.8"/>';
