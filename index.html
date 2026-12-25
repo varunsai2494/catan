@@ -1248,7 +1248,47 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 @keyframes diceFlame{0%{opacity:0;transform:translateY(28px) scale(.55,1.35)}45%{opacity:1}100%{opacity:0;transform:translateY(-42px) scale(1.25,1.7)}}
 #dicePop.landed .dice-total{animation:diceTotalEmerge .72s cubic-bezier(.16,1.7,.3,1) .08s both}
 @media (prefers-reduced-motion:reduce){.dice-domain,.dice-orb,.dice-hollow,.dice-lightning,.dice-flames:before,.dice-flames:after{display:none!important}#dicePop.charging .dice-big{opacity:1}}
-@media (prefers-reduced-motion:reduce){#dicePop{transition:opacity .12s ease,visibility .12s ease}#dicePop .dice-stage,#dicePop .dice-big,#dicePop .dice-total,#dicePop .dice-label,#dicePop .dice-flash,#dicePop .dice-ring,#dicePop .dice-impact,#dicePop .dice-trail{animation:none!important}.dice-particles,.dice-ring,.dice-flash,.dice-impact,.dice-trail{display:none}.dice-total,.dice-label{opacity:1;transform:none}}
+
+/* Violent JJK clash v61 — dice ARE radiant energy balls: plasma sphere
+   corona around a glowing die core, violent launch/clash, crater,
+   domain cracks, debris, purple Hollow detonation. */
+.dice-phase{height:26px;margin-bottom:10px;font-size:clamp(15px,4.6vw,24px);font-weight:950;letter-spacing:.34em;text-transform:uppercase;color:#fff;opacity:0;text-shadow:0 0 14px rgba(168,85,247,1),0 0 42px rgba(124,58,237,.95),0 2px 10px #000}
+#dicePop.charging .dice-phase,#dicePop.orbiting .dice-phase,#dicePop.frozen .dice-phase,#dicePop.landed .dice-phase{opacity:1}
+.dice-big{position:relative;border-radius:50%}
+.dice-big:before,.dice-big:after{content:"";position:absolute;inset:-34%;border-radius:50%;pointer-events:none}
+.dice-big:first-child:before{background:radial-gradient(circle at 38% 32%,#fff 0 5%,#fecdd3 14%,#fb7185 30%,#e11d48 52%,rgba(136,19,55,.72) 68%,transparent 72%);box-shadow:0 0 44px 14px rgba(244,63,94,.95),0 0 110px 42px rgba(220,38,38,.55),inset -22px -26px 44px rgba(69,10,10,.8);animation:plasmaFlicker .28s ease-in-out infinite alternate}
+.dice-big:nth-child(2):before{background:radial-gradient(circle at 38% 32%,#fff 0 5%,#bfdbfe 14%,#60a5fa 30%,#2563eb 52%,rgba(30,58,138,.72) 68%,transparent 72%);box-shadow:0 0 44px 14px rgba(59,130,246,.95),0 0 110px 42px rgba(37,99,235,.55),inset -22px -26px 44px rgba(2,6,23,.85);animation:plasmaFlicker .24s ease-in-out infinite alternate-reverse}
+.dice-big:after{background:repeating-conic-gradient(from 0deg,rgba(255,255,255,.5) 0 3deg,transparent 3deg 17deg);-webkit-mask:radial-gradient(circle,transparent 0 52%,#000 60% 78%,transparent 86%);mask:radial-gradient(circle,transparent 0 52%,#000 60% 78%,transparent 86%);animation:plasmaCorona 1.15s linear infinite}
+.dice-big:nth-child(2):after{animation-direction:reverse}
+@keyframes plasmaFlicker{from{transform:scale(.94)}to{transform:scale(1.09)}}
+@keyframes plasmaCorona{to{transform:rotate(360deg) scale(1.12)}}
+.dice-big .die-svg{position:relative;z-index:2;transform:scale(.66);filter:drop-shadow(0 0 10px #fff) drop-shadow(0 0 24px rgba(255,255,255,.85))}
+#dicePop.landed .dice-big:before{background:radial-gradient(circle at 38% 32%,#fff 0 5%,#f5d0fe 15%,#c084fc 34%,#7c3aed 58%,rgba(46,16,101,.75) 70%,transparent 74%);box-shadow:0 0 58px 20px rgba(168,85,247,.98),0 0 150px 60px rgba(124,58,237,.65),inset -22px -26px 44px rgba(30,0,60,.85)}
+.dice-trail{height:26px;filter:blur(5px)}
+#dicePop.orbiting .dice-trail,#dicePop.frozen .dice-trail{animation:diceTrail .8s ease-out both}
+.dice-crater{position:absolute;left:50%;top:63%;width:min(78vw,520px);height:110px;transform:translate(-50%,-50%) scale(.2);border-radius:50%;opacity:0;pointer-events:none;background:radial-gradient(ellipse at 50% 42%,#000 0 26%,rgba(46,16,101,.95) 42%,rgba(124,58,237,.75) 58%,rgba(217,70,239,.35) 72%,transparent 76%);box-shadow:0 0 70px 18px rgba(124,58,237,.75),inset 0 18px 34px #000}
+#dicePop.landed .dice-crater{animation:diceCrater .95s cubic-bezier(.16,.9,.3,1) both}
+@keyframes diceCrater{0%{opacity:0;transform:translate(-50%,-50%) scale(.15)}22%{opacity:1}100%{opacity:.92;transform:translate(-50%,-50%) scale(1.25)}}
+.dice-cracks{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none}
+#dicePop.landed .dice-cracks{animation:diceCracks .9s steps(3,end) both}
+@keyframes diceCracks{0%{opacity:0}10%{opacity:1}34%{opacity:.35}52%{opacity:1}100%{opacity:.72}}
+.dice-cracks polyline{fill:none;stroke:#f5d0fe;stroke-width:2.6;stroke-linejoin:round;filter:drop-shadow(0 0 6px #a855f7) drop-shadow(0 0 18px #7c3aed)}
+.dice-cracks polyline.thin{stroke-width:1.3;opacity:.75}
+.dice-ring.r4{border-color:rgba(244,63,94,.95);border-width:4px}.dice-ring.r5{border-color:rgba(59,130,246,.95);border-width:4px}
+#dicePop.landed .dice-ring.r4{animation-delay:.22s}#dicePop.landed .dice-ring.r5{animation-delay:.3s}
+#dicePop.landed .dice-stage{animation:diceViolentShake .62s ease-out both}
+@keyframes diceViolentShake{0%{transform:scale(1.22)}14%{transform:translate(-20px,12px) rotate(-2.4deg) scale(1.1)}30%{transform:translate(18px,-13px) rotate(2deg)}46%{transform:translate(-14px,-8px) rotate(-1.4deg)}62%{transform:translate(11px,8px) rotate(1deg)}80%{transform:translate(-6px,3px)}100%{transform:none}}
+#dicePop.landed .dice-flash{animation:diceFlashViolent .8s ease-out both}
+@keyframes diceFlashViolent{0%{opacity:0}9%{opacity:1}24%{opacity:.25}38%{opacity:.95}100%{opacity:0}}
+#dicePop.landed .dice-impact{animation:diceImpact .85s cubic-bezier(.17,.84,.44,1) both}
+@keyframes diceImpact{0%{opacity:0;transform:scale(.2) rotate(0)}16%{opacity:1}100%{opacity:0;transform:scale(2.7) rotate(64deg)}}
+#dicePop.hollow .dice-hollow{animation:diceHollow .78s cubic-bezier(.16,.9,.3,1) both}
+@keyframes diceHollow{0%{opacity:0;transform:translate(-50%,-50%) scale(.1)}34%{opacity:1;transform:translate(-50%,-50%) scale(1.25)}68%{opacity:1;transform:translate(-50%,-50%) scale(1.95)}100%{opacity:0;transform:translate(-50%,-50%) scale(4.4)}}
+#dicePop.landed .dice-lightning{animation:diceLightning .8s steps(2,end) both}
+.dice-lightning polyline{stroke-width:4.2}
+#dicePop.frozen .dice-big:first-child{animation:diceFreezeL .34s ease-out both}
+#dicePop.frozen .dice-big:nth-child(2){animation:diceFreezeR .34s ease-out both}
+@media (prefers-reduced-motion:reduce){.dice-cracks,.dice-crater,.dice-phase{display:none!important}.dice-big:before,.dice-big:after{display:none!important}.dice-big .die-svg{transform:none}#dicePop{transition:opacity .12s ease,visibility .12s ease}#dicePop .dice-stage,#dicePop .dice-big,#dicePop .dice-total,#dicePop .dice-label,#dicePop .dice-flash,#dicePop .dice-ring,#dicePop .dice-impact,#dicePop .dice-trail{animation:none!important}.dice-particles,.dice-ring,.dice-flash,.dice-impact,.dice-trail{display:none}.dice-total,.dice-label{opacity:1;transform:none}}
 </style>
 </head>
 <body>
@@ -1282,11 +1322,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
 
 <div id="dicePop" role="status" aria-live="polite" aria-label="">
-  <div class="dice-domain" aria-hidden="true"></div><div class="dice-orb red" aria-hidden="true"></div><div class="dice-orb blue" aria-hidden="true"></div><div class="dice-hollow" aria-hidden="true"></div><svg class="dice-lightning" id="diceLightning" viewBox="0 0 1000 700" preserveAspectRatio="none" aria-hidden="true"></svg><div class="dice-flash" aria-hidden="true"></div><div class="dice-impact" aria-hidden="true"></div><div class="dice-trail left" aria-hidden="true"></div><div class="dice-trail right" aria-hidden="true"></div>
+  <div class="dice-domain" aria-hidden="true"></div><svg class="dice-cracks" id="diceCracks" viewBox="0 0 1000 700" preserveAspectRatio="none" aria-hidden="true"></svg><div class="dice-crater" aria-hidden="true"></div><div class="dice-orb red" aria-hidden="true"></div><div class="dice-orb blue" aria-hidden="true"></div><div class="dice-hollow" aria-hidden="true"></div><svg class="dice-lightning" id="diceLightning" viewBox="0 0 1000 700" preserveAspectRatio="none" aria-hidden="true"></svg><div class="dice-flash" aria-hidden="true"></div><div class="dice-impact" aria-hidden="true"></div><div class="dice-trail left" aria-hidden="true"></div><div class="dice-trail right" aria-hidden="true"></div>
   <div class="dice-particles" id="diceParticles" aria-hidden="true"></div>
-  <div class="dice-ring" aria-hidden="true"></div><div class="dice-ring r2" aria-hidden="true"></div><div class="dice-ring r3" aria-hidden="true"></div>
+  <div class="dice-ring" aria-hidden="true"></div><div class="dice-ring r2" aria-hidden="true"></div><div class="dice-ring r3" aria-hidden="true"></div><div class="dice-ring r4" aria-hidden="true"></div><div class="dice-ring r5" aria-hidden="true"></div>
   <div class="dice-stage">
-    <div class="dice-big-pair"><div class="dice-big" id="diceBig1"></div><div class="dice-big" id="diceBig2"></div></div>
+    <div class="dice-phase" id="dicePhase" aria-hidden="true"></div><div class="dice-big-pair"><div class="dice-big" id="diceBig1"></div><div class="dice-big" id="diceBig2"></div></div>
     <div class="dice-flames"><div class="dice-total" id="diceTotal"></div></div>
     <div class="dice-label" id="diceLabel">Rolling…</div>
     <div class="dice-hint">Tap to skip</div>
@@ -1404,7 +1444,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v60"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v61"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -1889,7 +1929,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       sp.style.setProperty("--s", size.toFixed(1) + "px");
       sp.style.setProperty("--h", (streamer ? size * 2.4 : size).toFixed(1) + "px");
       sp.style.setProperty("--br", Math.random() < 0.35 ? "50%" : "2px");
-      sp.style.setProperty("--c", cols[i % cols.length]);
+      sp.style.setProperty("--c", debris ? ["#1e1b2e","#3b0764","#581c87","#0f172a"][i % 4] : cols[i % cols.length]);
       box.appendChild(sp);
       if (typeof sp.animate !== "function") continue;
       var x = (Math.random() * 2 - 1) * vw * 0.46;
@@ -2021,8 +2061,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function diceLightning() {
     var svg = $("diceLightning"); if (!svg || turnPopReducedMotion()) return;
     var out = "";
-    for (var k = 0; k < 9; k++) {
-      var ang = (k / 9) * Math.PI * 2 + Math.random() * 0.5;
+    for (var k = 0; k < 16; k++) {
+      var ang = (k / 16) * Math.PI * 2 + Math.random() * 0.5;
       var x = 500, y = 315, pts = x + "," + y;
       for (var j = 1; j <= 5; j++) {
         var d = j * (62 + Math.random() * 38);
@@ -2034,14 +2074,38 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
     svg.innerHTML = out;
   }
+  function diceDomainCracks() {
+    var svg = $("diceCracks"); if (!svg || turnPopReducedMotion()) return;
+    var out = "";
+    for (var k = 0; k < 14; k++) {
+      var ang = (k / 14) * Math.PI * 2 + Math.random() * 0.4;
+      var x = 500, y = 315, pts = x + "," + y;
+      var segs = 5 + Math.floor(Math.random() * 3);
+      for (var j = 1; j <= segs; j++) {
+        var d = j * (58 + Math.random() * 46);
+        x = 500 + Math.cos(ang) * d + (Math.random() * 74 - 37);
+        y = 315 + Math.sin(ang) * d * 0.74 + (Math.random() * 58 - 29);
+        pts += " " + Math.round(x) + "," + Math.round(y);
+        if (Math.random() < 0.55) { // branch crack
+          var ba = ang + (Math.random() < 0.5 ? -0.8 : 0.8);
+          out += '<polyline class="thin" points="' + Math.round(x) + "," + Math.round(y) + " " +
+            Math.round(x + Math.cos(ba) * (60 + Math.random() * 80)) + "," +
+            Math.round(y + Math.sin(ba) * (44 + Math.random() * 60)) + '"/>';
+        }
+      }
+      out += '<polyline points="' + pts + '"/>';
+    }
+    svg.innerHTML = out;
+  }
   function burstDiceExplosion() {
     var box = $("diceParticles"); if (!box) return;
     box.innerHTML = "";
     if (turnPopReducedMotion()) return;
-    var cols = ["#a855f7", "#e9d5ff", "#7c3aed", "#d946ef", "#c084fc", "#ffffff"];
-    for (var i = 0; i < 150; i++) {
+    var cols = ["#a855f7", "#e9d5ff", "#7c3aed", "#d946ef", "#c084fc", "#ffffff", "#f43f5e", "#3b82f6"];
+    for (var i = 0; i < 230; i++) {
       var sp = document.createElement("span");
-      var size = 4 + Math.random() * 8;
+      var debris = i < 46;
+      var size = debris ? 9 + Math.random() * 15 : 4 + Math.random() * 8;
       sp.style.setProperty("--s", size.toFixed(1) + "px");
       sp.style.setProperty("--h", (Math.random() < 0.35 ? size * 2.6 : size).toFixed(1) + "px");
       sp.style.setProperty("--br", Math.random() < 0.4 ? "50%" : "2px");
@@ -2049,7 +2113,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       box.appendChild(sp);
       if (typeof sp.animate !== "function") continue;
       var ang = Math.random() * Math.PI * 2;
-      var dist = 150 + Math.random() * 430;
+      var dist = debris ? 120 + Math.random() * 360 : 170 + Math.random() * 540;
       var x = Math.cos(ang) * dist, y = Math.sin(ang) * dist * 0.78;
       try {
         sp.animate([
@@ -2057,7 +2121,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
           { opacity: 1, offset: 0.08 },
           { transform: "translate(calc(-50% + " + Math.round(x * 0.72) + "px), calc(-50% + " + Math.round(y - 46) + "px)) scale(1) rotate(" + Math.round(Math.random() * 540 - 270) + "deg)", opacity: 1, offset: 0.55 },
           { transform: "translate(calc(-50% + " + Math.round(x) + "px), calc(-50% + " + Math.round(y + 130) + "px)) scale(0.8) rotate(" + Math.round(Math.random() * 900 - 450) + "deg)", opacity: 0, offset: 1 }
-        ], { duration: 620 + Math.random() * 420, easing: "cubic-bezier(0.17,0.84,0.44,1)", fill: "both" });
+        ], { duration: (debris ? 900 : 700) + Math.random() * 520, easing: "cubic-bezier(0.17,0.84,0.44,1)", fill: "both" });
       } catch (e) {}
     }
   }
@@ -2072,6 +2136,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     el.classList.remove("leaving", "landed", "settling", "charging", "orbiting", "frozen", "hollow");
     el.classList.add("show", "rolling", "charging");
     $("diceLabel").textContent = (item.name ? item.name + " rolled" : "Rolling…");
+    var phaseEl = $("dicePhase"); if (phaseEl) phaseEl.textContent = reduced ? "" : "Charge";
     $("diceTotal").textContent = "";
     el.setAttribute("aria-label", "Rolling dice");
     var faceIv = null;
@@ -2089,12 +2154,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       setFaces(1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6));
       faceIv = setInterval(function () {
         setFaces(1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6));
-      }, 72);
+      }, 54);
       dicePopTimers.push(faceIv);
-      dicePopLater(function(){ el.classList.remove("charging"); el.classList.add("orbiting"); }, 620);
-      dicePopLater(function(){ el.classList.remove("orbiting"); el.classList.add("frozen"); }, 1380);
-      dicePopLater(function(){ el.classList.add("hollow"); }, 1480);
-      dicePopLater(land, 1620);
+      dicePopLater(function(){ el.classList.remove("charging"); el.classList.add("orbiting"); if (phaseEl) phaseEl.textContent = "Launch"; }, 700);
+      dicePopLater(function(){ el.classList.remove("orbiting"); el.classList.add("frozen"); if (phaseEl) phaseEl.textContent = "Clash"; if (navigator.vibrate) { try { navigator.vibrate([40,30,40]); } catch(e){} } }, 1500);
+      dicePopLater(function(){ el.classList.add("hollow"); if (phaseEl) phaseEl.textContent = "Hollow"; }, 1640);
+      dicePopLater(land, 1840);
     }
     function land() {
       if (landed) return; landed = true;
@@ -2103,11 +2168,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       $("diceTotal").textContent = item.total;
       el.classList.remove("rolling","charging","orbiting","frozen"); el.classList.add("landed","hollow");
       el.setAttribute("aria-label", "Rolled " + item.d1 + " and " + item.d2 + ", total " + item.total);
-      burstDiceExplosion(); diceLightning();
-      turnPopHaptic(); if (navigator.vibrate) { try { navigator.vibrate([28,40,70]); } catch(e){} }
+      burstDiceExplosion(); diceLightning(); diceDomainCracks(); if (phaseEl) phaseEl.textContent = "Hollow";
+      turnPopHaptic(); if (navigator.vibrate) { try { navigator.vibrate([70,40,120,40,90]); } catch(e){} }
       if (item.onLand) item.onLand();
-      dicePopLater(function () { el.classList.add("settling"); }, 420);
-      dicePopLater(finish, 700);
+      dicePopLater(function () { el.classList.add("settling"); }, 580);
+      dicePopLater(finish, 760);
     }
     function finish() {
       dicePopClearTimers();
