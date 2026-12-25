@@ -816,6 +816,134 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .event-ring { animation: eventRing 1.2s ease-in-out infinite; }
 @keyframes eventRing { 0%,100% { stroke-opacity: 0.95; } 50% { stroke-opacity: 0.35; } }
 .ctx-banner.viewer-bar { padding: 4px 10px; font-size: 11px; }
+
+/* Player-to-player transition: advanced animated pop-out notification.
+   Full-screen, player-coloured, spring pop + subtle particle burst.
+   Tap dismisses; auto-dismisses ~1.6s; rapid transitions queue FIFO.
+   pointer-events only while shown, so actions are never blocked after
+   dismiss (exit fade is already click-through). No log/history UI. */
+#turnPop {
+  position: fixed; inset: 0; z-index: 1200;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px; pointer-events: none; opacity: 0; visibility: hidden;
+  --pop-color: #c23a34; --pop-text: #ffffff;
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--pop-color) 42%, transparent), transparent 62%),
+    rgba(3, 8, 15, 0.68);
+  backdrop-filter: blur(4px) saturate(1.15);
+  -webkit-backdrop-filter: blur(4px) saturate(1.15);
+  transition: opacity 0.18s ease, visibility 0.18s ease;
+}
+#turnPop.show { opacity: 1; visibility: visible; pointer-events: auto; }
+#turnPop.leaving { opacity: 0; pointer-events: none; }
+.turn-pop-particles { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.turn-pop-particles span {
+  position: absolute; left: 50%; top: 42%;
+  width: var(--s, 7px); height: var(--s, 7px);
+  background: var(--c, #f5b942); border-radius: var(--br, 50%);
+  opacity: 0; will-change: transform, opacity;
+  animation: turnParticle 0.95s cubic-bezier(0.17, 0.84, 0.44, 1) var(--d, 0ms) both;
+}
+@keyframes turnParticle {
+  0% { transform: translate(-50%, -50%) scale(0.35) rotate(0deg); opacity: 0; }
+  16% { opacity: 0.95; }
+  100% { transform: translate(calc(-50% + var(--x, 0px)), calc(-50% + var(--y, 0px))) scale(1) rotate(var(--r, 180deg)); opacity: 0; }
+}
+.turn-pop-ring {
+  position: absolute; left: 50%; top: 42%; width: 150px; height: 150px;
+  margin: -75px 0 0 -75px; border-radius: 50%; pointer-events: none;
+  border: 3px solid color-mix(in srgb, var(--pop-color) 75%, #ffffff);
+  opacity: 0;
+}
+#turnPop.show .turn-pop-ring { animation: turnRing 0.9s cubic-bezier(0.17, 0.84, 0.44, 1) both; }
+@keyframes turnRing {
+  0% { transform: scale(0.45); opacity: 0.85; }
+  100% { transform: scale(2.5); opacity: 0; }
+}
+.turn-pop-card {
+  position: relative; width: min(86vw, 362px); text-align: center;
+  padding: 34px 24px 24px; border-radius: 28px; overflow: hidden;
+  color: var(--pop-text); background-color: #102438;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(255,255,255,0.30), rgba(255,255,255,0) 58%),
+    linear-gradient(162deg, color-mix(in srgb, var(--pop-color) 90%, #0b1622), #0b1622 82%);
+  border: 1.5px solid rgba(255,255,255,0.55);
+  box-shadow: 0 30px 70px rgba(0,0,0,0.65),
+    0 0 0 6px color-mix(in srgb, var(--pop-color) 24%, transparent),
+    0 0 58px color-mix(in srgb, var(--pop-color) 58%, transparent);
+}
+.turn-pop-card::after {
+  content: ""; position: absolute; inset: -40% auto -40% -70%; width: 45%;
+  background: linear-gradient(100deg, transparent, rgba(255,255,255,0.34), transparent);
+  transform: skewX(-18deg); pointer-events: none;
+}
+#turnPop.show .turn-pop-card { animation: turnPopIn 0.58s cubic-bezier(0.18, 1.45, 0.32, 1) both; }
+#turnPop.show .turn-pop-card::after { animation: turnShine 0.85s ease-out 0.12s both; }
+#turnPop.leaving .turn-pop-card { animation: turnPopOut 0.19s ease-in both; }
+@keyframes turnPopIn {
+  0% { transform: scale(0.52) translateY(46px) rotate(-2.5deg); opacity: 0; }
+  55% { transform: scale(1.07) translateY(-6px) rotate(0.6deg); opacity: 1; }
+  76% { transform: scale(0.975) translateY(2px) rotate(0deg); }
+  100% { transform: scale(1) translateY(0) rotate(0deg); opacity: 1; }
+}
+@keyframes turnPopOut {
+  from { transform: scale(1) translateY(0); opacity: 1; }
+  to { transform: scale(0.88) translateY(18px); opacity: 0; }
+}
+@keyframes turnShine { from { left: -70%; } to { left: 125%; } }
+.turn-pop-kicker {
+  font-size: 12px; font-weight: 900; letter-spacing: 0.24em;
+  text-transform: uppercase; opacity: 0.92; margin-bottom: 16px;
+}
+.turn-pop-avatar {
+  width: 94px; height: 94px; margin: 0 auto 16px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--pop-color); color: var(--pop-text);
+  border: 4px solid rgba(255,255,255,0.92);
+  box-shadow: 0 16px 34px rgba(0,0,0,0.5), inset 0 -10px 20px rgba(0,0,0,0.22), inset 0 8px 16px rgba(255,255,255,0.28);
+  font-size: 35px; font-weight: 900; letter-spacing: 0.02em;
+  text-shadow: 0 2px 5px rgba(0,0,0,0.35);
+}
+#turnPop.show .turn-pop-avatar { animation: turnAvatarPop 0.55s cubic-bezier(0.18, 1.6, 0.32, 1) 0.07s both; }
+@keyframes turnAvatarPop {
+  0% { transform: scale(0.3) rotate(-10deg); opacity: 0; }
+  65% { transform: scale(1.14) rotate(3deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+.turn-pop-name {
+  font-size: clamp(34px, 10vw, 46px); line-height: 1.05; font-weight: 900;
+  letter-spacing: -0.02em; overflow-wrap: anywhere;
+  text-shadow: 0 3px 12px rgba(0,0,0,0.4);
+}
+.turn-pop-meta {
+  display: inline-block; margin-top: 14px; padding: 6px 13px;
+  border-radius: 999px; font-size: 13px; font-weight: 800;
+  background: rgba(255,255,255,0.20); border: 1px solid rgba(255,255,255,0.42);
+}
+.turn-pop-sub { margin-top: 11px; font-size: 14px; font-weight: 700; opacity: 0.9; }
+.turn-pop-hint { margin-top: 18px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.62; }
+#turnPop.show .turn-pop-kicker,
+#turnPop.show .turn-pop-name,
+#turnPop.show .turn-pop-meta,
+#turnPop.show .turn-pop-sub,
+#turnPop.show .turn-pop-hint { animation: turnTextRise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+#turnPop.show .turn-pop-name { animation-delay: 0.10s; }
+#turnPop.show .turn-pop-meta { animation-delay: 0.17s; }
+#turnPop.show .turn-pop-sub { animation-delay: 0.23s; }
+#turnPop.show .turn-pop-hint { animation-delay: 0.30s; }
+@keyframes turnTextRise {
+  from { transform: translateY(16px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #turnPop { transition: opacity 0.12s ease, visibility 0.12s ease; }
+  #turnPop .turn-pop-card, #turnPop .turn-pop-card::after,
+  #turnPop .turn-pop-avatar, #turnPop .turn-pop-kicker,
+  #turnPop .turn-pop-name, #turnPop .turn-pop-meta,
+  #turnPop .turn-pop-sub, #turnPop .turn-pop-hint,
+  #turnPop .turn-pop-ring { animation: none !important; }
+  .turn-pop-particles { display: none; }
+}
 </style>
 </head>
 <body>
@@ -826,6 +954,18 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   <button id="dismissErrorBtn" type="button">Dismiss</button>
 </div>
 <div id="toast"></div>
+<div id="turnPop" role="status" aria-live="polite" aria-label="">
+  <div class="turn-pop-particles" id="turnPopParticles" aria-hidden="true"></div>
+  <div class="turn-pop-ring" aria-hidden="true"></div>
+  <div class="turn-pop-card">
+    <div class="turn-pop-kicker" id="turnPopKicker">Next player</div>
+    <div class="turn-pop-avatar" id="turnPopAvatar" aria-hidden="true">P1</div>
+    <div class="turn-pop-name" id="turnPopName">Player 1</div>
+    <div><span class="turn-pop-meta" id="turnPopMeta">Turn 1</span></div>
+    <div class="turn-pop-sub" id="turnPopSub"></div>
+    <div class="turn-pop-hint">Tap to continue</div>
+  </div>
+</div>
 
 <!-- SETUP SCREEN -->
 <div id="setupScreen">
@@ -938,7 +1078,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v53"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v54"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -1252,6 +1392,140 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     el.classList.add("show");
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2600);
+  }
+
+  /* ---------- Player-to-player transition pop-out ----------
+     Every active-player change (setup next player, end turn, bot turn,
+     remote sync transition) pops a full-screen animated notification:
+     player colour + initials avatar + name + turn/phase. Detection is
+     centralised in renderAll via turnIndex, so local, bot and synced
+     transitions all fire exactly once; first load / join / new game
+     only set the baseline. Rapid transitions queue FIFO (backlog items
+     show a little faster to catch up). Tap or ~1.6s auto-dismiss; the
+     exit fade is click-through and bot play resumes on dismiss, so
+     nothing is blocked once it is gone. No log/history is kept. */
+  var turnPopQueue = [];
+  var turnPopShowing = false;
+  var turnPopLeaving = false;
+  var turnPopTimer = null;
+  var turnPopExitTimer = null;
+  var turnPopSeen = null; // {fp, turnIndex} baseline for change detection
+
+  function turnPopReducedMotion() {
+    try {
+      return !!(window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (e) { return false; }
+  }
+  function turnPopFingerprint() {
+    if (!state || !Array.isArray(state.players)) return "";
+    var fp = state.players.map(function (pl) {
+      return pl.id + ":" + pl.name + ":" + pl.color;
+    }).join("|");
+    if (state.board && Array.isArray(state.board.hexes)) {
+      fp += "#" + state.board.hexes.map(function (h) {
+        return h.terrain + (h.number || 0);
+      }).join(",");
+    }
+    return fp;
+  }
+  function resetTurnPopBaseline() {
+    turnPopQueue = [];
+    turnPopShowing = false;
+    turnPopLeaving = false;
+    if (turnPopTimer) { clearTimeout(turnPopTimer); turnPopTimer = null; }
+    if (turnPopExitTimer) { clearTimeout(turnPopExitTimer); turnPopExitTimer = null; }
+    var el = $("turnPop");
+    if (el) el.classList.remove("show", "leaving");
+    turnPopSeen = (state && Array.isArray(state.players))
+      ? { fp: turnPopFingerprint(), turnIndex: state.turnIndex } : null;
+  }
+  function notePlayerTransition() {
+    if (!state || !Array.isArray(state.players) || !state.players.length) return;
+    var snap = { fp: turnPopFingerprint(), turnIndex: state.turnIndex };
+    if (!turnPopSeen || turnPopSeen.fp !== snap.fp) {
+      turnPopSeen = snap; // first load / join / new board: baseline only
+      return;
+    }
+    if (turnPopSeen.turnIndex === snap.turnIndex) { turnPopSeen = snap; return; }
+    turnPopSeen = snap;
+    if (state.phase === "GAME_OVER") return;
+    var p = activePlayer();
+    if (!p) return;
+    var mine = !!(sync.room && sync.mySlot === p.id);
+    var bot = !!(sync.room && isBotSlot(p.id));
+    turnPopQueue.push({
+      name: p.name,
+      initials: playerInitials(p),
+      color: colorHex(p.color),
+      text: colorText(p.color),
+      kicker: mine ? "Your turn" : bot ? "Bot turn 🤖" : "Next player",
+      meta: "Turn " + state.turnNumber + " · " + phaseLabel(),
+      sub: mine ? "Your move"
+        : bot ? "Auto-playing…"
+        : sync.room ? "Waiting for their move"
+        : "Pass the device"
+    });
+    showNextTurnPop();
+  }
+  function showNextTurnPop() {
+    if (turnPopShowing || turnPopLeaving || !turnPopQueue.length) return;
+    var el = $("turnPop");
+    if (!el) { turnPopQueue = []; return; }
+    var item = turnPopQueue.shift();
+    turnPopShowing = true;
+    el.style.setProperty("--pop-color", item.color);
+    el.style.setProperty("--pop-text", item.text);
+    $("turnPopKicker").textContent = item.kicker;
+    $("turnPopAvatar").textContent = item.initials;
+    $("turnPopName").textContent = item.name;
+    $("turnPopMeta").textContent = item.meta;
+    $("turnPopSub").textContent = item.sub;
+    el.setAttribute("aria-label", item.kicker + ": " + item.name + ", " + item.meta);
+    // Subtle confetti/particle burst in player colour + gold + white.
+    var box = $("turnPopParticles");
+    box.innerHTML = "";
+    if (!turnPopReducedMotion()) {
+      var cols = [item.color, "#f5b942", "#ffffff", item.color];
+      for (var i = 0; i < 26; i++) {
+        var sp = document.createElement("span");
+        var ang = Math.random() * Math.PI * 2;
+        var dist = 95 + Math.random() * 175;
+        sp.style.setProperty("--x", Math.round(Math.cos(ang) * dist) + "px");
+        sp.style.setProperty("--y", Math.round(Math.sin(ang) * dist * 0.82 - 34) + "px");
+        sp.style.setProperty("--r", Math.round(Math.random() * 420 - 210) + "deg");
+        sp.style.setProperty("--d", Math.round(Math.random() * 130) + "ms");
+        sp.style.setProperty("--s", (5 + Math.random() * 6).toFixed(1) + "px");
+        sp.style.setProperty("--br", Math.random() < 0.45 ? "2px" : "50%");
+        sp.style.setProperty("--c", cols[i % cols.length]);
+        box.appendChild(sp);
+      }
+    }
+    // Restart CSS animations even when queued back-to-back.
+    el.classList.remove("show", "leaving");
+    void el.offsetWidth;
+    el.classList.add("show");
+    // ~1.6s normally; a queued backlog catches up a little faster.
+    var dur = turnPopQueue.length >= 3 ? 800
+      : turnPopQueue.length >= 1 ? 1100 : 1600;
+    if (turnPopTimer) clearTimeout(turnPopTimer);
+    turnPopTimer = setTimeout(dismissTurnPop, dur);
+  }
+  function dismissTurnPop() {
+    if (!turnPopShowing || turnPopLeaving) return;
+    turnPopLeaving = true;
+    if (turnPopTimer) { clearTimeout(turnPopTimer); turnPopTimer = null; }
+    var el = $("turnPop");
+    if (el) el.classList.add("leaving"); // click-through from here on
+    if (turnPopExitTimer) clearTimeout(turnPopExitTimer);
+    turnPopExitTimer = setTimeout(function () {
+      turnPopExitTimer = null;
+      turnPopShowing = false;
+      turnPopLeaving = false;
+      if (el) el.classList.remove("show", "leaving");
+      showNextTurnPop();
+      if (!turnPopShowing && !turnPopQueue.length) scheduleBotTurn();
+    }, turnPopReducedMotion() ? 40 : 190);
   }
 
   /* ---------- Board Generation (19 Hexes, 54 Vertices, 72 Edges, 9 Ports) ---------- */
@@ -2309,6 +2583,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     return isBotSlot(activePlayer().id);
   }
   function scheduleBotTurn() {
+    if (turnPopShowing || turnPopLeaving || turnPopQueue.length) return;
     if (sync.botTimer || !botNeedsAction()) return;
     sync.botTimer = setTimeout(function () {
       sync.botTimer = null;
@@ -4253,6 +4528,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       sync.mySlot = 0;
       persistSyncSession();
     }
+    resetTurnPopBaseline();
     saveState();
     renderAll();
     return true;
@@ -7487,6 +7763,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (mb && mb.classList.contains("hidden")) setTimeout(showStealModal, 50);
     }
     if (!state) {
+      resetTurnPopBaseline();
       $("setupScreen").classList.remove("hidden");
       $("gameScreen").classList.add("hidden");
       renderSetup();
@@ -7506,6 +7783,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     renderBottomDock();
     renderDrawer();
     renderTradeSheet();
+    notePlayerTransition();
     scheduleBotTurn();
   }
 
@@ -7571,6 +7849,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var jwb = $("jsBlockedBanner");
     if (jwb) jwb.style.display = "none";
     $("dismissErrorBtn").addEventListener("click", function () { $("errorBanner").classList.add("hidden"); });
+    var turnPopEl = $("turnPop");
+    if (turnPopEl) turnPopEl.addEventListener("click", dismissTurnPop);
 
     // Setup Screen Events
     $("countRow").addEventListener("click", function (ev) {
