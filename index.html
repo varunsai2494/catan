@@ -353,13 +353,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
 /* Slide-Up Private Hand Drawer */
 #drawerBackdrop {
-  position: fixed; inset: 0; background: rgba(0,0,0,0.52); z-index: 50;
+  /* Stop above sticky action bar + player tabs so tabs stay visible/tappable */
+  position: fixed; inset: 0 0 calc(104px + var(--safe-bottom)) 0; background: rgba(0,0,0,0.52); z-index: 50;
   opacity: 0; pointer-events: none; transition: opacity 0.2s ease;
 }
 #drawerBackdrop.open { opacity: 1; pointer-events: auto; }
 #handDrawer {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
-  max-height: 78dvh; background: #102030;
+  position: fixed; left: 0; right: 0; bottom: calc(104px + var(--safe-bottom)); z-index: 60;
+  max-height: calc(100dvh - 104px - var(--safe-bottom)); background: #102030;
   border-top: 1px solid rgba(255,255,255,0.16); border-radius: 20px 20px 0 0;
   box-shadow: 0 -12px 36px rgba(0,0,0,0.6);
   transform: translateY(105%); transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
@@ -368,11 +369,24 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 }
 #handDrawer.open { transform: translateY(0); }
 .drawer-head {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 12px 14px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0;
+  position: sticky; top: 0; z-index: 2; background: #102030;
 }
-.drawer-title { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 15px; }
-.drawer-body { overflow-y: auto; padding: 12px 14px 92px; display: flex; flex-direction: column; gap: 12px; }
+.drawer-title { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 15px; min-width: 0; }
+.drawer-title span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#closeDrawerBtn { flex-shrink: 0; }
+.drawer-body { overflow-y: auto; padding: 12px 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+@media (max-width: 560px) {
+  #stickyPrimaryBtn { min-width: 112px; padding: 11px 10px; font-size: 14px; }
+  .dock-pill { padding: 8px 3px; font-size: 11px; gap: 4px; }
+  .res-grid { gap: 4px; }
+  .res-card { padding: 6px 2px; }
+  .res-icon { font-size: 16px; }
+  .res-name { font-size: 9px; }
+  .build-grid { grid-template-columns: 1fr 1fr; gap: 6px; }
+  .drawer-body { padding: 10px 10px 14px; }
+}
 
 /* Lock Screen Inside Drawer */
 .lock-box {
@@ -629,6 +643,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
+  var APP_VERSION = "v19"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -958,6 +973,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     "https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js"
   ];
   var SYNC_ROOM_KEY = "catan_sync_room_v1";
+  var SYNC_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // saved lobby resume window
+  var SYNC_RESUME_WAIT_MS = 2 * 60 * 1000; // resumed viewer with no host state = stale
   var NTFY_BASE = "https://ntfy.sh";
   var NTFY_CHUNK_CHARS = 2000; // data chars/chunk; URL-encoded envelope stays ~<2.6 KB for GET publish
   /* PubNub REST (demo keys, plain GETs only): live diag showed fetch POST
@@ -1001,6 +1018,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     libPromise: null,
     generation: 0,         // invalidates stale async connects after stop/restart
     draftCode: "",
+    resumedSession: false, // restored from localStorage on boot
+    sessionSavedAt: 0,
     announced: false,
     startedAt: 0,
     mqttLive: false,
@@ -1113,7 +1132,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function syncDiagText() {
     var d = sync.diag || freshSyncDiag();
     var lines = [];
-    lines.push("DIAGNOSTICS v11 role=" + rtc.role + " room=" + (sync.room || "-") +
+    lines.push("DIAGNOSTICS " + APP_VERSION + " role=" + rtc.role + " room=" + (sync.room || "-") +
       " status=" + sync.status + " transportLive=" + !!sync.transportLive +
       " received=" + !!sync.received + " viewers=" + activeViewerCount());
     lines.push("topics mqttState=" + (sync.room ? syncStateTopic() : "-") +
@@ -1366,13 +1385,29 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
     return { size: size, started: false, slots: slots };
   }
+  function clearSavedSyncSession() {
+    try { localStorage.removeItem(SYNC_ROOM_KEY); } catch (e) {}
+  }
   function persistSyncSession() {
+    if (!sync.room) { clearSavedSyncSession(); return; }
+    sync.sessionSavedAt = Date.now();
     try {
       localStorage.setItem(SYNC_ROOM_KEY, JSON.stringify({
         role: rtc.role, room: sync.room, slot: sync.mySlot,
+        savedAt: sync.sessionSavedAt,
         lobby: rtc.role === "host" ? sync.lobby : undefined
       }));
     } catch (e) {}
+  }
+  /* "Active" means really in a lobby: hosting, or a viewer that has
+     actually received host state. A resumed viewer still waiting for a
+     (possibly long-gone) host is NOT active — Create Lobby must stay
+     available instead of trapping the user behind Disconnect. */
+  function isSyncSessionActive() {
+    return !!sync.room && (rtc.role === "host" || !!sync.received);
+  }
+  function isStaleViewerSession() {
+    return rtc.role === "viewer" && !!sync.room && !sync.received;
   }
   function sanitizePublicLog(log) {
     return asArr(log).map(function (line) {
@@ -1467,9 +1502,16 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!env || env.room !== sync.room || typeof env.slot !== "number") return;
     sync.diag.privateReceived++;
     if (sync.mySlot === null || env.slot !== sync.mySlot) { diagTouch(); return; }
-    if (sync.privateData && env.seq < sync.privateData.seq) return;
-    sync.privateData = { slot: env.slot, seq: env.seq, player: env.player };
+    // Reject only genuinely older envelopes from the same host. A host
+    // restart resets seq, so a lower seq with a newer ts / different
+    // hostId must still apply or the hand stays stale forever.
+    if (sync.privateData && env.seq < sync.privateData.seq &&
+        env.hostId === sync.privateData.hostId &&
+        !(env.ts > (sync.privateData.ts || 0))) return;
+    sync.privateData = { slot: env.slot, seq: env.seq, hostId: env.hostId || "",
+      ts: env.ts || Date.now(), player: env.player };
     if (mergePrivateIntoState()) renderAll();
+    else if (ui.drawerPlayerId !== null) renderDrawer(); // repaint open hand
     diagTouch();
   }
   /* Publish one small envelope (claim/action/private/presence) on every
@@ -1499,7 +1541,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var hash = syncHash(JSON.stringify(env.player));
       var initial = force === true || force === "initial";
       if (!initial && sync.privateHashBySlot[sl.slot] === hash &&
-          now - sync.privateLastPublishAt < (force === "heartbeat" ? 55000 : 9000)) return;
+          now - sync.privateLastPublishAt < 9000) return; // unchanged: republish <=9s so missed hands heal fast
       sync.privateHashBySlot[sl.slot] = hash;
       sync.diag.privateSent++;
       publishEnvelope(privateChannel(sl.slot), env, "private");
@@ -1939,6 +1981,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       // trade) must still repaint the hand/scoreboard/action bar.
       resolvePendingBuild();
       if (mergePrivateIntoState()) renderAll();
+      else if (ui.drawerPlayerId !== null) {
+        // Public hash unchanged but counts/hand may have moved: repaint
+        // the open hand + scoreboard instead of waiting for a tab toggle.
+        renderScoreboard(); renderBottomDock(); renderDrawer(); renderStickyActionBar();
+      }
       updateSyncUI(); return;
     }
     var normalized = normalizeState(msg.state);
@@ -1962,6 +2009,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     resolvePendingBuild();
     var first = !sync.received;
     sync.received = true;
+    persistSyncSession(); // connected: refresh the resume window
     if (first) {
       showToast("Connected to Host! Live syncing…");
       if (sync.mySlot !== null) closeModal(); else renderSyncModal();
@@ -1992,7 +2040,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!syncModalOpen()) return;
     var box = $("modalBox");
     var marker = box ? box.querySelector("[data-sync-modal]") : null;
-    var key = rtc.role + ":" + sync.room + ":" + sync.mySlot + ":" +
+    var key = rtc.role + ":" + sync.room + ":" + sync.mySlot + ":" + (sync.received ? "rx" : "wait") + ":" +
       (sync.lobby ? claimedCount() + "/" + sync.lobby.size + (sync.lobby.started ? "s" : "") : "-");
     if (marker && marker.getAttribute("data-sync-key") === key && $("syncDiag")) {
       var st = $("syncStatusLine");
@@ -2934,6 +2982,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.lastHostId = "";
     sync.viewers = {};
     sync.announced = false;
+    sync.resumedSession = !!opts.resumed;
+    sync.sessionSavedAt = opts.savedAt || Date.now();
     sync.startedAt = Date.now();
     sync.mqttLive = false;
     sync.transportLive = false;
@@ -2980,6 +3030,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         scheduleBotTurn(); // resume/reconnect safety net
       } else {
         publishSyncPresence();
+        if (sync.resumedSession && !sync.received &&
+            Date.now() - sync.startedAt > SYNC_RESUME_WAIT_MS) {
+          var staleRoom = sync.room;
+          stopSync(false);
+          showToast("Old lobby " + staleRoom + " didn't respond — cleared it. You can create a new lobby.");
+          renderAll();
+          if (syncModalOpen()) renderSyncModal();
+          return;
+        }
       }
       updateSyncUI();
       if (!sync.mqttLive && !sync.ntfyLive && !sync.pubnubLive &&
@@ -3156,6 +3215,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.privateData = null;
     sync.privateStartedFor = null;
     sync.room = "";
+    sync.resumedSession = false;
+    sync.sessionSavedAt = 0;
     sync.status = "idle";
     sync.received = false;
     sync.viewers = {};
@@ -3164,12 +3225,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.lastStateHash = "";
     sync.ntfyLastHash = "";
     sync.pubnubLastHash = "";
-    try { localStorage.removeItem(SYNC_ROOM_KEY); } catch (e) {}
+    clearSavedSyncSession();
   }
 
   function hostStartSharing() {
-    if (!state) { showToast("Start a game first, then share it."); return; }
+    if (!state) { showToast("Start a game first, then create a lobby."); return; }
     if (rtc.role === "host" && sync.room) { renderSyncModal(); return; }
+    if (isSyncSessionActive()) {
+      showToast("You are in room " + sync.room + " — disconnect from it before creating your own lobby.");
+      renderSyncModal(); return;
+    }
+    if (isStaleViewerSession()) stopSync(false); // waiting on a dead room: replace it
     var sel = $("lobbySizeSelect");
     var size = sel ? Number(sel.value) : (sync.lobbySizeDraft || state.players.length);
     startSync("host", generateRoomCode(), { lobbySize: size });
@@ -3182,6 +3248,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     renderSyncModal();
   }
   function viewerJoinRoom(raw) {
+    if (isStaleViewerSession()) stopSync(false); // replace a dead waiting session
     if (sync.room) {
       showToast(rtc.role === "host"
         ? ("You are hosting room " + sync.room + " as " + playerName(0) + " — stop sharing before joining another lobby.")
@@ -3195,20 +3262,31 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     renderSyncModal();
   }
   function disconnectViewerMode() {
+    var room = sync.room;
     stopSync(false);
-    showToast("Exited Viewer Mode.");
-    closeModal();
+    showToast(room ? ("Disconnected from room " + room + ". Create or join a lobby below.")
+      : "Disconnected. Create or join a lobby below.");
     renderAll();
+    renderSyncModal();
   }
   function resumeSyncOnBoot() {
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem(SYNC_ROOM_KEY) || "null"); } catch (e) {}
-    if (!saved || !saved.room || normalizeRoomCode(saved.room).length !== 6) return;
+    if (!saved) return;
+    var age = typeof saved.savedAt === "number" ? Date.now() - saved.savedAt : Infinity;
+    var valid = saved.room && normalizeRoomCode(saved.room).length === 6 &&
+      age >= 0 && age <= SYNC_SESSION_TTL_MS &&
+      (saved.role === "viewer" || (saved.role === "host" && !!state)) &&
+      (saved.slot === null || saved.slot === undefined ||
+        (typeof saved.slot === "number" && saved.slot >= 0 && saved.slot <= 3));
+    if (!valid) { clearSavedSyncSession(); return; } // stale/legacy/expired: start clean
     if (saved.role === "viewer") {
       startSync("viewer", normalizeRoomCode(saved.room),
-        { slot: typeof saved.slot === "number" ? saved.slot : null });
-    } else if (saved.role === "host" && state) {
-      startSync("host", normalizeRoomCode(saved.room), { lobby: saved.lobby || null });
+        { slot: typeof saved.slot === "number" && saved.slot > 0 ? saved.slot : null,
+          resumed: true, savedAt: saved.savedAt });
+    } else {
+      startSync("host", normalizeRoomCode(saved.room),
+        { lobby: saved.lobby || null, resumed: true, savedAt: saved.savedAt });
     }
   }
 
@@ -3271,7 +3349,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!btn) return;
     if (rtc.role === "viewer") {
       btn.className = "sync-btn viewer";
-      btn.textContent = !sync.received ? "👁 Waiting"
+      btn.textContent = !sync.received ? ("⚠ " + (sync.room || "Waiting"))
         : sync.mySlot !== null ? ("🎮 P" + (sync.mySlot + 1) + (lobbyStarted() ? " Live" : " Lobby"))
         : "👁 Spectator";
     } else if (sync.room) {
@@ -3283,54 +3361,83 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
   }
 
+  function createLobbySectionHtml() {
+    var html = '<div class="sync-step">';
+    html += '<div class="sync-step-title">CREATE LOBBY: Host as Player 1</div>';
+    if (!state) {
+      html += '<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Start a game first (setup screen), then create a lobby for it. You can still join someone else\'s lobby below.</div>';
+      html += '<button type="button" id="hostStartBtn" class="btn-primary" style="width:100%;" disabled>Create Lobby &amp; Room Code</button>';
+    } else {
+      html += '<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Fixed lobby size (including you as Player 1). Remaining players in this game become auto-playing bots — you still only control Player 1.</div>';
+      html += '<label style="font-size:12px;">Lobby size: <select id="lobbySizeSelect" style="padding:6px;">';
+      for (var ls = 2; ls <= state.players.length; ls++) {
+        html += '<option value="' + ls + '"' + (ls === state.players.length ? " selected" : "") + '>' + ls + ' players</option>';
+      }
+      html += '</select></label>';
+      html += '<button type="button" id="hostStartBtn" class="btn-primary" style="width:100%; margin-top:8px;">Create Lobby &amp; Room Code</button>';
+    }
+    html += '</div>';
+    return html;
+  }
+  function joinLobbySectionHtml() {
+    var html = '<div class="sync-step">';
+    html += '<div class="sync-step-title">JOIN: Claim a Player Slot</div>';
+    html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">Enter the host\'s 6-character room code:</div>';
+    html += '<input id="viewerRoomInput" class="sync-room-input" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="32" placeholder="ABC123" value="' + esc(sync.draftCode || "") + '">';
+    html += '<button type="button" id="viewerJoinBtn" class="btn-gold" style="width:100%; margin-top:8px;">Join Lobby</button>';
+    html += '</div>';
+    return html;
+  }
+
   function renderSyncModal() {
     var existing = $("viewerRoomInput");
     if (existing) sync.draftCode = existing.value;
-    var html = '<div data-sync-modal="1" data-sync-key="' + esc(rtc.role + ":" + sync.room) + '"><h3 class="modal-title">📡 Live Sync (Room Code)</h3>';
+    var key = rtc.role + ":" + sync.room + ":" + sync.mySlot + ":" +
+      (sync.received ? "rx" : "wait") + ":" +
+      (sync.lobby ? claimedCount() + "/" + sync.lobby.size + (sync.lobby.started ? "s" : "") : "-");
+    var html = '<div data-sync-modal="1" data-sync-key="' + esc(key) + '"><h3 class="modal-title">📡 Live Sync (Room Code)</h3>';
     html += '<p style="margin:0 0 10px; font-size:12px; color:var(--muted);">Fixed-size lobby: host creates a code for a set number of players, each joiner claims one player slot and plays only that player, seeing only their own hand. Extra joiners spectate read-only. Needs internet (MQTT, HTTPS and PubNub in parallel). Public board data is redacted to counts; hands travel on per-player private channels — but public brokers have no auth, so share the code only with your players.</p>';
 
-    if (rtc.role === "viewer") {
+    if (rtc.role === "viewer" && sync.room && sync.received) {
+      // Actively joined: Disconnect (with room) is the way out; creating
+      // your own lobby comes after disconnecting.
       html += '<div class="sync-step">';
-      html += '<div class="sync-step-title">' + (sync.mySlot !== null ? "PLAYER " + (sync.mySlot + 1) : "SPECTATOR") + ': Room ' + esc(sync.room) + '</div>';
+      html += '<div class="sync-step-title">YOU ARE IN ROOM ' + esc(sync.room) + ' — ' +
+        (sync.mySlot !== null ? "PLAYER " + (sync.mySlot + 1) : "SPECTATOR") + '</div>';
       html += '<div id="syncStatusLine" style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
       html += lobbyRosterHtml();
-      html += '<button type="button" id="exitViewerBtn" class="btn-danger" style="width:100%;">Disconnect</button>';
+      html += '<div style="font-size:12px; color:var(--muted); margin-bottom:8px;">To host your own lobby instead, disconnect from this room first.</div>';
+      html += '<button type="button" id="exitViewerBtn" class="btn-danger" style="width:100%;">Disconnect from Room ' + esc(sync.room) + '</button>';
+      html += '</div>';
+    } else if (isStaleViewerSession()) {
+      // Saved/waiting viewer session with no host state: not joined.
+      // Create is primary; the dead room can be left or replaced.
+      html += '<div class="sync-step">';
+      html += '<div class="sync-step-title">NOT CONNECTED — WAITING ON ROOM ' + esc(sync.room) + '</div>';
+      html += '<div id="syncStatusLine" style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
+      html += '<div style="font-size:12px; color:var(--muted);">This is a saved session from earlier and the host has not responded, so you are not in that lobby. Create your own lobby below, join a different room, or disconnect to clear it.</div>';
+      html += '</div>';
+      html += createLobbySectionHtml();
+      html += joinLobbySectionHtml();
+      html += '<button type="button" id="exitViewerBtn" class="btn-danger" style="width:100%; margin-bottom:8px;">Disconnect from Room ' + esc(sync.room) + '</button>';
+    } else if (rtc.role === "host" && sync.room) {
+      html += '<div class="sync-step">';
+      html += '<div class="sync-step-title">HOSTING ROOM ' + esc(sync.room) + ' — YOU ARE PLAYER 1</div>';
+      html += '<div style="font-size:11px; color:var(--muted);">Tell your players this room code:</div>';
+      html += '<div class="sync-room-code">' + esc(sync.room) + '</div>';
+      html += '<div id="syncStatusLine" style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
+      html += lobbyRosterHtml();
+      if (sync.lobby && !sync.lobby.started) {
+        html += '<button type="button" id="hostStartLobbyBtn" class="btn-emerald" style="width:100%; margin-bottom:8px;">Start Now (bots fill open slots)</button>';
+        html += '<div style="font-size:11px;color:var(--muted);margin-bottom:8px;">Or wait — game unlocks automatically when the lobby is full (' + claimedCount() + '/' + sync.lobby.size + ').</div>';
+      }
+      html += '<button type="button" id="copyRoomBtn" class="btn-ghost" style="width:100%; margin-bottom:8px;">Copy Room Code</button>';
+      html += '<button type="button" id="hostStopBtn" class="btn-danger" style="width:100%;">Stop Hosting Room ' + esc(sync.room) + '</button>';
       html += '</div>';
     } else {
-      if (state) {
-        html += '<div class="sync-step">';
-        html += '<div class="sync-step-title">HOST: Share This Board</div>';
-        if (sync.room) {
-          html += '<div style="font-size:11px; color:var(--muted);">Tell your players this room code:</div>';
-          html += '<div class="sync-room-code">' + esc(sync.room) + '</div>';
-          html += '<div id="syncStatusLine" style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
-          html += lobbyRosterHtml();
-          if (sync.lobby && !sync.lobby.started) {
-            html += '<button type="button" id="hostStartLobbyBtn" class="btn-emerald" style="width:100%; margin-bottom:8px;">Start Now (bots fill open slots)</button>';
-            html += '<div style="font-size:11px;color:var(--muted);margin-bottom:8px;">Or wait — game unlocks automatically when the lobby is full (' + claimedCount() + '/' + sync.lobby.size + ').</div>';
-          }
-          html += '<button type="button" id="copyRoomBtn" class="btn-ghost" style="width:100%; margin-bottom:8px;">Copy Room Code</button>';
-          html += '<button type="button" id="hostStopBtn" class="btn-danger" style="width:100%;">Stop Sharing</button>';
-        } else {
-          html += '<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Fixed lobby size (including you as Player 1). Remaining players in this game become auto-playing bots — you still only control Player 1.</div>';
-          html += '<label style="font-size:12px;">Lobby size: <select id="lobbySizeSelect" style="padding:6px;">';
-          for (var ls = 2; ls <= state.players.length; ls++) {
-            html += '<option value="' + ls + '"' + (ls === state.players.length ? " selected" : "") + '>' + ls + ' players</option>';
-          }
-          html += '</select></label>';
-          html += '<button type="button" id="hostStartBtn" class="btn-primary" style="width:100%; margin-top:8px;">Create Lobby &amp; Room Code</button>';
-        }
-        html += '</div>';
-      }
-
-      if (!sync.room) {
-      html += '<div class="sync-step">';
-      html += '<div class="sync-step-title">JOIN: Claim a Player Slot</div>';
-      html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">Enter the host\'s 6-character room code:</div>';
-      html += '<input id="viewerRoomInput" class="sync-room-input" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="32" placeholder="ABC123" value="' + esc(sync.draftCode || "") + '">';
-      html += '<button type="button" id="viewerJoinBtn" class="btn-gold" style="width:100%; margin-top:8px;">Join Lobby</button>';
-      html += '</div>';
-      }
+      // No active session: Create Lobby is the primary action.
+      html += createLobbySectionHtml();
+      html += joinLobbySectionHtml();
     }
 
     if (sync.room || sync.diag.heartbeats || sync.diag.pollCount || sync.diag.postStateCount) {
@@ -3353,6 +3460,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function normalizeState(raw) {
     if (!raw || !raw.board || !Array.isArray(raw.players) || raw.players.length < 2) return null;
     raw.log = asArr(raw.log);
+    if (!isFinite(Number(raw.turnNumber)) || Number(raw.turnNumber) < 1) raw.turnNumber = 1;
+    raw.turnNumber = Math.floor(Number(raw.turnNumber));
     raw.devDeck = asArr(raw.devDeck);
     raw.discardQueue = asArr(raw.discardQueue);
     if (typeof raw.devDeckCount !== "number") raw.devDeckCount = raw.devDeck.length;
@@ -3425,8 +3534,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function createNewGame(cfg) {
+    if (isStaleViewerSession()) stopSync(false); // dead waiting room must not block a local game
     if (sync.room && rtc.role === "viewer") {
-      showToast("Disconnect from the lobby before starting a local game.");
+      showToast("Disconnect from room " + sync.room + " before starting a local game.");
       return;
     }
     var board = generateBoard();
@@ -4133,6 +4243,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     return out;
   }
   function finishStealPhase() {
+    stealPendingKey = "";
     state.stealTargets = [];
     state.phase = "MAIN";
     closeModal();
@@ -4262,6 +4373,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       victimId === -1 || victimId === "-1");
     if (gateActor(activePlayer().id,
         { type: "steal", victimId: noSteal ? null : Number(victimId) }) !== "local") {
+      // Sent to host (or rejected locally): dismiss now and do not let a
+      // heartbeat render reopen the picker before host state lands.
+      stealPendingKey = (sync.room || "local") + "|" + state.turnNumber + "|" +
+        (state.stealTargets || []).join(",");
       closeModal(); return;
     }
     var ap = activePlayer();
@@ -4721,7 +4836,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function renderTopBar() {
     var ap = activePlayer();
     $("topTurnDot").style.background = colorHex(ap.color);
-    $("topTurnName").textContent = ap.name + "'s Turn";
+    $("topTurnName").textContent = "Turn " + state.turnNumber + " · " + ap.name + "'s Turn";
     var pill = $("topPhasePill");
     pill.textContent = phaseLabel();
     pill.className = "phase-pill" +
@@ -4838,7 +4953,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var bar = $("stickyActionBar"), btn = $("stickyPrimaryBtn");
     if (!bar || !btn || !state) return;
     var ap = activePlayer();
-    var d = { title: phaseLabel() + " · " + ap.name, sub: "", label: "Waiting…",
+    var d = { title: "Turn " + state.turnNumber + " · " + phaseLabel() + " · " + ap.name, sub: "", label: "Waiting…",
               action: "", cls: "btn-ghost", disabled: true, pid: "" };
     if (sync.room && !lobbyStarted()) {
       d.title = "Lobby " + claimedCount() + "/" + (sync.lobby ? sync.lobby.size : "?") +
@@ -4953,13 +5068,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (state.lastRoll) {
         badge = '<div class="mini-dice-badge">' + dieSvg(state.lastRoll.d1, pop ? "pop" : "") + dieSvg(state.lastRoll.d2, pop ? "pop" : "") + '<span>' + state.lastRoll.total + '</span></div>';
       }
-      // While placing a build, drop the corner End Turn button entirely
-      // (sticky bar still has it) so it can't cover bottom-right edges.
-      w.innerHTML = badge + ((ui.buildMode || state.freeRoadsLeft > 0) ? "" :
-        '<button type="button" id="mapEndTurnBtn" class="end-turn-btn">' +
-          '<span class="end-turn-main">End Turn →</span>' +
-          '<span class="end-turn-sub">Waiting to end turn</span>' +
-        '</button>');
+      // Single End Turn lives in the sticky action bar; the map widget
+      // only shows the dice result (no duplicate button covering edges).
+      w.innerHTML = badge;
       return;
     }
     w.innerHTML = '<div class="phase-corner-pill">' + esc(phaseLabel()) + '</div>';
@@ -5354,22 +5465,27 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var canDev = deckCount > 0 && hasCost(p.resources, BUILD_COSTS.dev);
       // Disabled buttons say WHY (missing resources / no spot / no pieces)
       // instead of just greying out.
-      var roadWhy = canRoad ? "🪵1 🧱1 · tap a glowing edge"
-        : p.roadsLeft <= 0 ? "No road pieces left"
-        : !hasCost(p.resources, BUILD_COSTS.road) ? "Need " + missingCostText(p, BUILD_COSTS.road)
-        : "No connected edge available";
-      var settleWhy = canSettle ? "🪵1 🧱1 🐑1 🌾1"
-        : p.settlementsLeft <= 0 ? "No settlement pieces left"
-        : !hasCost(p.resources, BUILD_COSTS.settlement) ? "Need " + missingCostText(p, BUILD_COSTS.settlement)
-        : "No spot on your roads (distance rule)";
-      var cityWhy = canCity ? "🌾2 🪨3"
-        : p.citiesLeft <= 0 ? "No city pieces left"
-        : !hasCost(p.resources, BUILD_COSTS.city) ? "Need " + missingCostText(p, BUILD_COSTS.city)
-        : "No settlement to upgrade";
+      // Always show the FULL cost (from BUILD_COSTS, never hard-coded),
+      // with the blocking reason appended when disabled.
+      var roadWhy = formatBundle(BUILD_COSTS.road) + (canRoad ? " · tap a glowing edge"
+        : p.roadsLeft <= 0 ? " · No road pieces left"
+        : !hasCost(p.resources, BUILD_COSTS.road) ? " · Need " + missingCostText(p, BUILD_COSTS.road)
+        : " · No connected edge available");
+      var settleWhy = formatBundle(BUILD_COSTS.settlement) + (canSettle ? ""
+        : p.settlementsLeft <= 0 ? " · No settlement pieces left"
+        : !hasCost(p.resources, BUILD_COSTS.settlement) ? " · Need " + missingCostText(p, BUILD_COSTS.settlement)
+        : " · No spot on your roads (distance rule)");
+      var cityWhy = formatBundle(BUILD_COSTS.city) + (canCity ? ""
+        : p.citiesLeft <= 0 ? " · No city pieces left"
+        : !hasCost(p.resources, BUILD_COSTS.city) ? " · Need " + missingCostText(p, BUILD_COSTS.city)
+        : " · No settlement to upgrade");
+      var devWhy = formatBundle(BUILD_COSTS.dev) + (canDev ? ""
+        : deckCount <= 0 ? " · Deck empty"
+        : " · Need " + missingCostText(p, BUILD_COSTS.dev));
       html += '<button type="button" class="build-btn" data-build="road"' + (canRoad ? "" : " disabled") + '><span class="b-title">🛣 Road (' + p.roadsLeft + ')</span><span class="b-cost">' + esc(roadWhy) + '</span></button>';
       html += '<button type="button" class="build-btn" data-build="settlement"' + (canSettle ? "" : " disabled") + '><span class="b-title">🏠 Settlement (' + p.settlementsLeft + ')</span><span class="b-cost">' + esc(settleWhy) + '</span></button>';
       html += '<button type="button" class="build-btn" data-build="city"' + (canCity ? "" : " disabled") + '><span class="b-title">🏙 City (' + p.citiesLeft + ')</span><span class="b-cost">' + esc(cityWhy) + '</span></button>';
-      html += '<button type="button" class="build-btn" id="buyDevBtn"' + (canDev ? "" : " disabled") + '><span class="b-title">🃏 Dev Card (' + deckCount + ')</span><span class="b-cost">🐑1 🌾1 🪨1</span></button>';
+      html += '<button type="button" class="build-btn" id="buyDevBtn"' + (canDev ? "" : " disabled") + '><span class="b-title">🃏 Dev Card (' + deckCount + ')</span><span class="b-cost">' + esc(devWhy) + '</span></button>';
       html += '</div></div>';
     }
 
@@ -5478,8 +5594,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       '<div class="sec-label">Activity Log</div>' +
       '<div class="log-list">' + (logs || "No events yet.") + '</div>' +
       '<div style="display:flex; flex-direction:column; gap:8px;">' +
-        (rtc.role === "viewer"
-          ? '<button type="button" id="exitViewerBtn" class="btn-danger">Disconnect from Lobby</button>'
+        (rtc.role === "viewer" && sync.room
+          ? '<button type="button" id="exitViewerBtn" class="btn-danger">Disconnect from Room ' + esc(sync.room) + '</button>' 
           : '<button type="button" id="reshuffleAskBtn" class="btn-gold">Reshuffle Board (Keep Players)</button>' +
             '<div id="reshuffleConfirm" class="confirm-inline hidden"><span>Reset board &amp; progress with same players?</span><div style="display:flex; gap:8px;"><button type="button" id="reshuffleYesBtn" class="btn-danger" style="flex:1;">Yes, Reshuffle</button><button type="button" id="reshuffleNoBtn" class="btn-ghost" style="flex:1;">Cancel</button></div></div>' +
             '<button type="button" id="newGameAskBtn" class="btn-danger">New Game (Setup Screen)</button>' +
@@ -5489,20 +5605,27 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     );
   }
 
+  var stealPendingKey = ""; // remote steal sent; suppress picker reopen until host applies
+  function stealModalOpen() {
+    var b = $("modalBackdrop"), box = $("modalBox");
+    return !!(b && box && !b.classList.contains("hidden") &&
+      String(box.innerHTML || "").indexOf("data-steal-modal") !== -1);
+  }
   function showStealModal() {
+    if (!state || state.phase !== "STEAL") { if (stealModalOpen()) closeModal(); return; }
     var targets = stealableTargetIds();
     if (!targets.length) {
       // Never show an empty, unclosable picker: offer the no-steal exit.
-      openModal('<h3 class="modal-title">No Cards to Steal</h3>' +
+      openModal('<div data-steal-modal="1"><h3 class="modal-title">No Cards to Steal</h3>' +
         '<p style="margin:0 0 12px; color:var(--muted); font-size:13px;">No adjacent opponent has any resource cards.</p>' +
-        '<button type="button" class="btn-primary" style="width:100%;" data-steal-id="-1">Continue (no steal)</button>');
+        '<button type="button" class="btn-primary" style="width:100%;" data-steal-id="-1">Continue (no steal)</button></div>');
       return;
     }
     var btns = targets.map(function (tid) {
       var tp = getPlayer(tid);
       return '<button type="button" class="btn-primary" style="width:100%; margin-bottom:8px;" data-steal-id="' + tid + '">Steal 1 card from ' + esc(tp.name) + ' (' + effectiveCardCount(tp) + ' cards)</button>';
     }).join("");
-    openModal('<h3 class="modal-title">Choose Player to Steal From</h3>' + btns);
+    openModal('<div data-steal-modal="1"><h3 class="modal-title">Choose Player to Steal From</h3>' + btns + '</div>');
   }
 
   var devPickerState = { needed: 1, picks: [], onDone: null };
@@ -5543,8 +5666,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       // targets all on 0 cards) instead of soft-locking the game.
       if (repairStealPhase() || repairDiscardPhase()) return;
     }
+    // Steal picker must never outlive the STEAL phase (host applied the
+    // steal -> MAIN) or linger for a non-actor.
+    if (state && stealModalOpen() &&
+        (state.phase !== "STEAL" || !canActFor(activePlayer().id))) closeModal();
+    if (state && state.phase !== "STEAL") stealPendingKey = "";
     if (state && sync.room && state.phase === "STEAL" && stealableTargetIds().length &&
-        canActFor(activePlayer().id) &&
+        canActFor(activePlayer().id) && !stealPendingKey &&
         rtc.role === "viewer" && !syncModalOpen()) {
       var mb = $("modalBackdrop");
       if (mb && mb.classList.contains("hidden")) setTimeout(showStealModal, 50);
@@ -5745,7 +5873,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     // Bottom-Right Map Turn Widget
     $("mapTurnWidget").addEventListener("click", function (ev) {
       if (ev.target.closest("#mapRollBtn")) { triggerDiceRoll(); return; }
-      if (ev.target.closest("#mapEndTurnBtn")) { endTurn(); }
     });
 
     // Always-visible sticky action bar (above drawer/trade/toast)
