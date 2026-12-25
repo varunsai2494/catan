@@ -817,52 +817,118 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 @keyframes eventRing { 0%,100% { stroke-opacity: 0.95; } 50% { stroke-opacity: 0.35; } }
 .ctx-banner.viewer-bar { padding: 4px 10px; font-size: 11px; }
 
-/* Player-to-player transition: advanced animated pop-out notification.
-   Full-screen, player-coloured, spring pop + subtle particle burst.
-   Tap dismisses; auto-dismisses ~1.6s; rapid transitions queue FIFO.
-   pointer-events only while shown, so actions are never blocked after
-   dismiss (exit fade is already click-through). No log/history UI. */
+/* Player-to-player transition v55: diagonal wipe panels in
+   outgoing -> incoming colours, iris reveal, 3D flip card with
+   spring overshoot, letter-by-letter name, 60-piece split-axis
+   gravity confetti (WAAPI), shockwave rings, light-beam sweep,
+   haptic + subtle chime (post-interaction, mutable). ~2s, tap
+   skips, rapid transitions queue FIFO, reduced-motion = fade.
+   pointer-events only while shown; exit is click-through. */
 #turnPop {
-  position: fixed; inset: 0; z-index: 1200;
+  position: fixed; inset: 0; z-index: 1200; overflow: hidden;
   display: flex; align-items: center; justify-content: center;
   padding: 24px; pointer-events: none; opacity: 0; visibility: hidden;
-  --pop-color: #c23a34; --pop-text: #ffffff;
+  --pop-color: #c23a34; --pop-from: #334155; --pop-text: #ffffff;
   background:
-    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--pop-color) 42%, transparent), transparent 62%),
-    rgba(3, 8, 15, 0.68);
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--pop-color) 38%, transparent), transparent 64%),
+    rgba(3, 8, 15, 0.66);
   backdrop-filter: blur(4px) saturate(1.15);
   -webkit-backdrop-filter: blur(4px) saturate(1.15);
-  transition: opacity 0.18s ease, visibility 0.18s ease;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
 }
 #turnPop.show { opacity: 1; visibility: visible; pointer-events: auto; }
 #turnPop.leaving { opacity: 0; pointer-events: none; }
+/* Diagonal wipe panels: sweep in covering the screen in the
+   outgoing colour, hold a beat, then sweep out revealing the
+   incoming colour underneath. */
+.turn-wipe { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.turn-wipe span {
+  position: absolute; top: -25%; height: 150%; width: 24%;
+  left: calc(var(--i) * 20% - 2%);
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--pop-from) 88%, #ffffff),
+    var(--pop-from) 45%,
+    color-mix(in srgb, var(--pop-from) 72%, #000000));
+  opacity: 0; will-change: transform, opacity;
+  transform: translateX(-125vw) skewX(-14deg);
+}
+.turn-wipe span:nth-child(even) {
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--pop-color) 82%, #ffffff),
+    var(--pop-color) 45%,
+    color-mix(in srgb, var(--pop-color) 70%, #000000));
+}
+#turnPop.show .turn-wipe span {
+  animation: turnWipe 1.25s cubic-bezier(0.76, 0, 0.24, 1) calc(var(--i) * 50ms) both;
+}
+@keyframes turnWipe {
+  0% { transform: translateX(-125vw) skewX(-14deg); opacity: 1; }
+  38% { transform: translateX(0) skewX(-14deg); opacity: 1; }
+  58% { transform: translateX(0) skewX(-14deg); opacity: 1; }
+  100% { transform: translateX(125vw) skewX(-14deg); opacity: 1; }
+}
+/* Iris reveal in the incoming colour, expanding from the card. */
+.turn-iris {
+  position: absolute; inset: 0; pointer-events: none; opacity: 0;
+  background: radial-gradient(circle at 50% 42%,
+    color-mix(in srgb, var(--pop-color) 62%, #ffffff) 0%,
+    color-mix(in srgb, var(--pop-color) 55%, transparent) 42%,
+    transparent 72%);
+  clip-path: circle(0% at 50% 42%);
+}
+#turnPop.show .turn-iris { animation: turnIris 1.05s cubic-bezier(0.22, 1, 0.36, 1) 0.22s both; }
+@keyframes turnIris {
+  0% { clip-path: circle(0% at 50% 42%); opacity: 0.95; }
+  55% { clip-path: circle(58% at 50% 42%); opacity: 0.75; }
+  100% { clip-path: circle(95% at 50% 42%); opacity: 0; }
+}
+/* Light beam sweeping diagonally across the whole screen. */
+.turn-beam {
+  position: absolute; top: -35%; left: -45%; width: 30vw; min-width: 130px;
+  height: 170%; pointer-events: none; opacity: 0;
+  background: linear-gradient(90deg, transparent,
+    rgba(255,255,255,0.20) 38%, rgba(255,255,255,0.42) 50%,
+    rgba(255,255,255,0.20) 62%, transparent);
+  transform: rotate(17deg) translateX(0);
+}
+#turnPop.show .turn-beam { animation: turnBeam 1.15s ease-out 0.38s both; }
+@keyframes turnBeam {
+  0% { transform: rotate(17deg) translateX(0); opacity: 0; }
+  18% { opacity: 1; }
+  100% { transform: rotate(17deg) translateX(185vw); opacity: 0; }
+}
+/* Confetti: 60 pieces animated from JS via WAAPI with split-axis
+   motion (x drifts out, y arcs up then falls under gravity) and
+   3D spin. Base style only; JS owns the keyframes. */
 .turn-pop-particles { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .turn-pop-particles span {
   position: absolute; left: 50%; top: 42%;
-  width: var(--s, 7px); height: var(--s, 7px);
-  background: var(--c, #f5b942); border-radius: var(--br, 50%);
+  width: var(--s, 7px); height: var(--h, 7px);
+  background: var(--c, #f5b942); border-radius: var(--br, 2px);
   opacity: 0; will-change: transform, opacity;
-  animation: turnParticle 0.95s cubic-bezier(0.17, 0.84, 0.44, 1) var(--d, 0ms) both;
 }
-@keyframes turnParticle {
-  0% { transform: translate(-50%, -50%) scale(0.35) rotate(0deg); opacity: 0; }
-  16% { opacity: 0.95; }
-  100% { transform: translate(calc(-50% + var(--x, 0px)), calc(-50% + var(--y, 0px))) scale(1) rotate(var(--r, 180deg)); opacity: 0; }
-}
+/* Shockwave rings, staggered. */
 .turn-pop-ring {
   position: absolute; left: 50%; top: 42%; width: 150px; height: 150px;
   margin: -75px 0 0 -75px; border-radius: 50%; pointer-events: none;
-  border: 3px solid color-mix(in srgb, var(--pop-color) 75%, #ffffff);
+  border: 3px solid color-mix(in srgb, var(--pop-color) 72%, #ffffff);
   opacity: 0;
 }
-#turnPop.show .turn-pop-ring { animation: turnRing 0.9s cubic-bezier(0.17, 0.84, 0.44, 1) both; }
+.turn-pop-ring.r2 { border-color: rgba(245,185,66,0.85); border-width: 2px; }
+.turn-pop-ring.r3 { border-color: rgba(255,255,255,0.75); border-width: 1.5px; }
+#turnPop.show .turn-pop-ring { animation: turnRing 1.05s cubic-bezier(0.17, 0.84, 0.44, 1) both; }
+#turnPop.show .turn-pop-ring.r2 { animation-delay: 0.14s; }
+#turnPop.show .turn-pop-ring.r3 { animation-delay: 0.28s; }
 @keyframes turnRing {
-  0% { transform: scale(0.45); opacity: 0.85; }
-  100% { transform: scale(2.5); opacity: 0; }
+  0% { transform: scale(0.4); opacity: 0.9; }
+  70% { opacity: 0.35; }
+  100% { transform: scale(3.1); opacity: 0; }
 }
+/* 3D flip card: rotateY in with spring-overshoot keyframes. */
+.turn-pop-wrap { position: relative; perspective: 1150px; }
 .turn-pop-card {
   position: relative; width: min(86vw, 362px); text-align: center;
-  padding: 34px 24px 24px; border-radius: 28px; overflow: hidden;
+  padding: 30px 24px 24px; border-radius: 28px; overflow: hidden;
   color: var(--pop-text); background-color: #102438;
   background:
     radial-gradient(ellipse at 50% 0%, rgba(255,255,255,0.30), rgba(255,255,255,0) 58%),
@@ -870,27 +936,40 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   border: 1.5px solid rgba(255,255,255,0.55);
   box-shadow: 0 30px 70px rgba(0,0,0,0.65),
     0 0 0 6px color-mix(in srgb, var(--pop-color) 24%, transparent),
-    0 0 58px color-mix(in srgb, var(--pop-color) 58%, transparent);
+    0 0 64px color-mix(in srgb, var(--pop-color) 60%, transparent);
+  transform-style: preserve-3d; backface-visibility: hidden;
 }
 .turn-pop-card::after {
   content: ""; position: absolute; inset: -40% auto -40% -70%; width: 45%;
-  background: linear-gradient(100deg, transparent, rgba(255,255,255,0.34), transparent);
+  background: linear-gradient(100deg, transparent, rgba(255,255,255,0.36), transparent);
   transform: skewX(-18deg); pointer-events: none;
 }
-#turnPop.show .turn-pop-card { animation: turnPopIn 0.58s cubic-bezier(0.18, 1.45, 0.32, 1) both; }
-#turnPop.show .turn-pop-card::after { animation: turnShine 0.85s ease-out 0.12s both; }
-#turnPop.leaving .turn-pop-card { animation: turnPopOut 0.19s ease-in both; }
-@keyframes turnPopIn {
-  0% { transform: scale(0.52) translateY(46px) rotate(-2.5deg); opacity: 0; }
-  55% { transform: scale(1.07) translateY(-6px) rotate(0.6deg); opacity: 1; }
-  76% { transform: scale(0.975) translateY(2px) rotate(0deg); }
-  100% { transform: scale(1) translateY(0) rotate(0deg); opacity: 1; }
+#turnPop.show .turn-pop-card { animation: turnFlipIn 0.85s cubic-bezier(0.22, 1.28, 0.36, 1) 0.16s both; }
+#turnPop.show .turn-pop-card::after { animation: turnShine 0.9s ease-out 0.55s both; }
+#turnPop.leaving .turn-pop-card { animation: turnFlipOut 0.26s ease-in both; }
+@keyframes turnFlipIn {
+  0% { transform: rotateY(-92deg) scale(0.58) translateY(52px); opacity: 0; }
+  42% { transform: rotateY(20deg) scale(1.09) translateY(-8px); opacity: 1; }
+  62% { transform: rotateY(-9deg) scale(0.975) translateY(3px); }
+  80% { transform: rotateY(4deg) scale(1.015) translateY(-1px); }
+  100% { transform: rotateY(0deg) scale(1) translateY(0); opacity: 1; }
 }
-@keyframes turnPopOut {
-  from { transform: scale(1) translateY(0); opacity: 1; }
-  to { transform: scale(0.88) translateY(18px); opacity: 0; }
+@keyframes turnFlipOut {
+  from { transform: rotateY(0deg) scale(1) translateY(0); opacity: 1; }
+  to { transform: rotateY(64deg) scale(0.86) translateY(20px); opacity: 0; }
 }
 @keyframes turnShine { from { left: -70%; } to { left: 125%; } }
+.turn-pop-from {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-size: 11px; font-weight: 900; letter-spacing: 0.14em;
+  text-transform: uppercase; opacity: 0.92; margin-bottom: 12px;
+}
+.turn-pop-from .from-dot {
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--pop-from); border: 2px solid rgba(255,255,255,0.85);
+  box-shadow: 0 3px 8px rgba(0,0,0,0.45);
+}
+.turn-pop-from .from-arrow { font-size: 14px; letter-spacing: 0; }
 .turn-pop-kicker {
   font-size: 12px; font-weight: 900; letter-spacing: 0.24em;
   text-transform: uppercase; opacity: 0.92; margin-bottom: 16px;
@@ -904,16 +983,27 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   font-size: 35px; font-weight: 900; letter-spacing: 0.02em;
   text-shadow: 0 2px 5px rgba(0,0,0,0.35);
 }
-#turnPop.show .turn-pop-avatar { animation: turnAvatarPop 0.55s cubic-bezier(0.18, 1.6, 0.32, 1) 0.07s both; }
+#turnPop.show .turn-pop-avatar { animation: turnAvatarPop 0.65s cubic-bezier(0.18, 1.6, 0.32, 1) 0.30s both; }
 @keyframes turnAvatarPop {
-  0% { transform: scale(0.3) rotate(-10deg); opacity: 0; }
-  65% { transform: scale(1.14) rotate(3deg); opacity: 1; }
+  0% { transform: scale(0.3) rotate(-14deg); opacity: 0; }
+  60% { transform: scale(1.16) rotate(4deg); opacity: 1; }
   100% { transform: scale(1) rotate(0deg); opacity: 1; }
 }
+/* Letter-by-letter name pop. */
 .turn-pop-name {
-  font-size: clamp(34px, 10vw, 46px); line-height: 1.05; font-weight: 900;
+  font-size: clamp(34px, 10vw, 46px); line-height: 1.08; font-weight: 900;
   letter-spacing: -0.02em; overflow-wrap: anywhere;
   text-shadow: 0 3px 12px rgba(0,0,0,0.4);
+}
+.turn-pop-name .tp-letter { display: inline-block; will-change: transform, opacity; }
+.turn-pop-name .tp-space { width: 0.30em; }
+#turnPop.show .turn-pop-name .tp-letter {
+  animation: turnLetter 0.55s cubic-bezier(0.18, 1.55, 0.32, 1) calc(0.42s + var(--i) * 42ms) both;
+}
+@keyframes turnLetter {
+  0% { transform: translateY(26px) rotateX(-88deg) scale(0.6); opacity: 0; }
+  58% { transform: translateY(-5px) rotateX(10deg) scale(1.14); opacity: 1; }
+  100% { transform: translateY(0) rotateX(0deg) scale(1); opacity: 1; }
 }
 .turn-pop-meta {
   display: inline-block; margin-top: 14px; padding: 6px 13px;
@@ -922,27 +1012,38 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 }
 .turn-pop-sub { margin-top: 11px; font-size: 14px; font-weight: 700; opacity: 0.9; }
 .turn-pop-hint { margin-top: 18px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.62; }
+#turnPop.show .turn-pop-from,
 #turnPop.show .turn-pop-kicker,
-#turnPop.show .turn-pop-name,
 #turnPop.show .turn-pop-meta,
 #turnPop.show .turn-pop-sub,
 #turnPop.show .turn-pop-hint { animation: turnTextRise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
-#turnPop.show .turn-pop-name { animation-delay: 0.10s; }
-#turnPop.show .turn-pop-meta { animation-delay: 0.17s; }
-#turnPop.show .turn-pop-sub { animation-delay: 0.23s; }
-#turnPop.show .turn-pop-hint { animation-delay: 0.30s; }
+#turnPop.show .turn-pop-from { animation-delay: 0.30s; }
+#turnPop.show .turn-pop-kicker { animation-delay: 0.36s; }
+#turnPop.show .turn-pop-meta { animation-delay: 0.62s; }
+#turnPop.show .turn-pop-sub { animation-delay: 0.70s; }
+#turnPop.show .turn-pop-hint { animation-delay: 0.82s; }
 @keyframes turnTextRise {
   from { transform: translateY(16px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
+.turn-pop-mute {
+  position: absolute; top: max(16px, env(safe-area-inset-top)); right: 16px;
+  z-index: 5; width: 42px; height: 42px; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.45);
+  background: rgba(5,12,20,0.55); color: #fff; font-size: 18px;
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
 @media (prefers-reduced-motion: reduce) {
   #turnPop { transition: opacity 0.12s ease, visibility 0.12s ease; }
   #turnPop .turn-pop-card, #turnPop .turn-pop-card::after,
-  #turnPop .turn-pop-avatar, #turnPop .turn-pop-kicker,
-  #turnPop .turn-pop-name, #turnPop .turn-pop-meta,
-  #turnPop .turn-pop-sub, #turnPop .turn-pop-hint,
-  #turnPop .turn-pop-ring { animation: none !important; }
-  .turn-pop-particles { display: none; }
+  #turnPop .turn-pop-avatar, #turnPop .turn-pop-from,
+  #turnPop .turn-pop-kicker, #turnPop .turn-pop-name .tp-letter,
+  #turnPop .turn-pop-meta, #turnPop .turn-pop-sub,
+  #turnPop .turn-pop-hint, #turnPop .turn-pop-ring,
+  #turnPop .turn-wipe span, #turnPop .turn-iris, #turnPop .turn-beam {
+    animation: none !important;
+  }
+  .turn-wipe, .turn-iris, .turn-beam, .turn-pop-particles { display: none; }
 }
 </style>
 </head>
@@ -955,16 +1056,23 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 </div>
 <div id="toast"></div>
 <div id="turnPop" role="status" aria-live="polite" aria-label="">
+  <div class="turn-wipe" aria-hidden="true"><span style="--i:0"></span><span style="--i:1"></span><span style="--i:2"></span><span style="--i:3"></span><span style="--i:4"></span></div>
+  <div class="turn-iris" aria-hidden="true"></div>
+  <div class="turn-beam" aria-hidden="true"></div>
   <div class="turn-pop-particles" id="turnPopParticles" aria-hidden="true"></div>
   <div class="turn-pop-ring" aria-hidden="true"></div>
-  <div class="turn-pop-card">
+  <div class="turn-pop-ring r2" aria-hidden="true"></div>
+  <div class="turn-pop-ring r3" aria-hidden="true"></div>
+  <button type="button" class="turn-pop-mute" id="turnPopMute" aria-label="Mute transition sound">🔊</button>
+  <div class="turn-pop-wrap"><div class="turn-pop-card">
+    <div><span class="turn-pop-from" id="turnPopFrom"></span></div>
     <div class="turn-pop-kicker" id="turnPopKicker">Next player</div>
     <div class="turn-pop-avatar" id="turnPopAvatar" aria-hidden="true">P1</div>
     <div class="turn-pop-name" id="turnPopName">Player 1</div>
     <div><span class="turn-pop-meta" id="turnPopMeta">Turn 1</span></div>
     <div class="turn-pop-sub" id="turnPopSub"></div>
     <div class="turn-pop-hint">Tap to continue</div>
-  </div>
+  </div></div>
 </div>
 
 <!-- SETUP SCREEN -->
@@ -1078,7 +1186,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v54"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v55"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -1394,22 +1502,33 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2600);
   }
 
-  /* ---------- Player-to-player transition pop-out ----------
-     Every active-player change (setup next player, end turn, bot turn,
-     remote sync transition) pops a full-screen animated notification:
-     player colour + initials avatar + name + turn/phase. Detection is
-     centralised in renderAll via turnIndex, so local, bot and synced
-     transitions all fire exactly once; first load / join / new game
-     only set the baseline. Rapid transitions queue FIFO (backlog items
-     show a little faster to catch up). Tap or ~1.6s auto-dismiss; the
-     exit fade is click-through and bot play resumes on dismiss, so
-     nothing is blocked once it is gone. No log/history is kept. */
+  /* ---------- Player-to-player transition (v55) ----------
+     Every active-player change (setup next player, end turn, bot
+     turn, remote sync) plays a full transition sequence: diagonal
+     wipe panels in outgoing -> incoming colours, iris reveal, 3D
+     flip card with spring overshoot, letter-by-letter name,
+     60-piece split-axis gravity confetti, shockwave rings, light
+     beam, haptic pulse and a subtle WebAudio chime (only after a
+     user interaction, mutable via the corner button). ~2s, tap
+     skips, rapid transitions queue FIFO, reduced-motion = fade.
+     Detection is centralised in renderAll via turnIndex; first
+     load / join / new game only set the baseline. Exit fade is
+     click-through and bot play resumes on dismiss. */
   var turnPopQueue = [];
   var turnPopShowing = false;
   var turnPopLeaving = false;
   var turnPopTimer = null;
   var turnPopExitTimer = null;
   var turnPopSeen = null; // {fp, turnIndex} baseline for change detection
+  var turnPopInteracted = false;
+  var turnPopAudioCtx = null;
+  var turnPopMuted = false;
+  try { turnPopMuted = localStorage.getItem("catanTurnSound") === "off"; } catch (e) {}
+  function turnPopMarkInteracted() { turnPopInteracted = true; }
+  try {
+    window.addEventListener("pointerdown", turnPopMarkInteracted, { passive: true });
+    window.addEventListener("keydown", turnPopMarkInteracted);
+  } catch (e) {}
 
   function turnPopReducedMotion() {
     try {
@@ -1428,6 +1547,56 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }).join(",");
     }
     return fp;
+  }
+  function updateTurnPopMuteBtn() {
+    var b = $("turnPopMute");
+    if (!b) return;
+    b.textContent = turnPopMuted ? "🔇" : "🔊";
+    b.setAttribute("aria-label", turnPopMuted ? "Unmute transition sound" : "Mute transition sound");
+  }
+  function toggleTurnPopMute(ev) {
+    if (ev) { ev.stopPropagation(); ev.preventDefault(); }
+    turnPopInteracted = true;
+    turnPopMuted = !turnPopMuted;
+    try { localStorage.setItem("catanTurnSound", turnPopMuted ? "off" : "on"); } catch (e) {}
+    updateTurnPopMuteBtn();
+    if (!turnPopMuted) playTurnChime(); // audible confirmation
+  }
+  /* Subtle two-note chime. Never creates/resumes an AudioContext
+     before a user interaction, never throws, respects mute. */
+  function playTurnChime() {
+    if (turnPopMuted || !turnPopInteracted) return;
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!turnPopAudioCtx) turnPopAudioCtx = new AC();
+      var ctx = turnPopAudioCtx;
+      if (ctx.state === "suspended") {
+        var pr = ctx.resume();
+        if (pr && pr.catch) pr.catch(function () {});
+      }
+      if (ctx.state !== "running") return;
+      var t0 = ctx.currentTime + 0.02;
+      [[659.25, 0], [987.77, 0.11]].forEach(function (note) {
+        var osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.value = note[0];
+        var t = t0 + note[1];
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(0.065, t + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(t); osc.stop(t + 0.46);
+      });
+    } catch (e) { /* audio is decoration only */ }
+  }
+  function turnPopHaptic() {
+    if (turnPopReducedMotion()) return;
+    try {
+      if (navigator && typeof navigator.vibrate === "function") {
+        navigator.vibrate([16, 42, 30]);
+      }
+    } catch (e) {}
   }
   function resetTurnPopBaseline() {
     turnPopQueue = [];
@@ -1448,6 +1617,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       return;
     }
     if (turnPopSeen.turnIndex === snap.turnIndex) { turnPopSeen = snap; return; }
+    var prev = state.players[turnPopSeen.turnIndex] || null;
     turnPopSeen = snap;
     if (state.phase === "GAME_OVER") return;
     var p = activePlayer();
@@ -1459,6 +1629,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       initials: playerInitials(p),
       color: colorHex(p.color),
       text: colorText(p.color),
+      fromName: prev ? prev.name : "",
+      fromInitials: prev ? playerInitials(prev) : "",
+      fromColor: prev ? colorHex(prev.color) : colorHex(p.color),
       kicker: mine ? "Your turn" : bot ? "Bot turn 🤖" : "Next player",
       meta: "Turn " + state.turnNumber + " · " + phaseLabel(),
       sub: mine ? "Your move"
@@ -1468,6 +1641,58 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     });
     showNextTurnPop();
   }
+  /* Letter-by-letter name (textContent per letter: no HTML injection). */
+  function setTurnPopName(name) {
+    var box = $("turnPopName");
+    box.innerHTML = "";
+    var letters = String(name == null ? "" : name).split("");
+    letters.forEach(function (ch, i) {
+      var sp = document.createElement("span");
+      sp.className = "tp-letter" + (ch === " " ? " tp-space" : "");
+      sp.style.setProperty("--i", i);
+      sp.textContent = ch === " " ? " " : ch;
+      box.appendChild(sp);
+    });
+  }
+  /* 60-piece confetti with split-axis gravity: x drifts outward
+     while y arcs up, hangs, then falls; each piece spins in 3D. */
+  function burstTurnConfetti(item) {
+    var box = $("turnPopParticles");
+    box.innerHTML = "";
+    if (turnPopReducedMotion()) return;
+    var cols = [item.color, "#f5b942", "#ffffff", item.fromColor, item.color];
+    var vw = window.innerWidth || 390;
+    for (var i = 0; i < 60; i++) {
+      var sp = document.createElement("span");
+      var streamer = Math.random() < 0.3;
+      var size = 5 + Math.random() * 6;
+      sp.style.setProperty("--s", size.toFixed(1) + "px");
+      sp.style.setProperty("--h", (streamer ? size * 2.4 : size).toFixed(1) + "px");
+      sp.style.setProperty("--br", Math.random() < 0.35 ? "50%" : "2px");
+      sp.style.setProperty("--c", cols[i % cols.length]);
+      box.appendChild(sp);
+      if (typeof sp.animate !== "function") continue;
+      var x = (Math.random() * 2 - 1) * vw * 0.46;
+      var peakY = -(110 + Math.random() * 190);      // arc apex
+      var fallY = 200 + Math.random() * 260;         // gravity landing
+      var spinX = Math.round(360 + Math.random() * 720);
+      var spinY = Math.round(360 + Math.random() * 720);
+      var spinZ = Math.round(Math.random() * 540 - 270);
+      try {
+        sp.animate([
+          { transform: "translate(-50%,-50%) rotateX(0deg) rotateY(0deg) rotate(0deg) scale(0.5)", opacity: 0, offset: 0 },
+          { opacity: 1, offset: 0.10 },
+          { transform: "translate(calc(-50% + " + Math.round(x * 0.68) + "px), calc(-50% + " + Math.round(peakY) + "px)) rotateX(" + Math.round(spinX * 0.45) + "deg) rotateY(" + Math.round(spinY * 0.45) + "deg) rotate(" + Math.round(spinZ * 0.45) + "deg) scale(1)", opacity: 1, offset: 0.42 },
+          { transform: "translate(calc(-50% + " + Math.round(x) + "px), calc(-50% + " + Math.round(fallY) + "px)) rotateX(" + spinX + "deg) rotateY(" + spinY + "deg) rotate(" + spinZ + "deg) scale(0.92)", opacity: 0, offset: 1 }
+        ], {
+          duration: 1250 + Math.random() * 600,
+          delay: 180 + Math.random() * 220,
+          easing: "cubic-bezier(0.17, 0.84, 0.44, 1)",
+          fill: "both"
+        });
+      } catch (e) { /* confetti is decoration only */ }
+    }
+  }
   function showNextTurnPop() {
     if (turnPopShowing || turnPopLeaving || !turnPopQueue.length) return;
     var el = $("turnPop");
@@ -1475,39 +1700,43 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var item = turnPopQueue.shift();
     turnPopShowing = true;
     el.style.setProperty("--pop-color", item.color);
+    el.style.setProperty("--pop-from", item.fromColor || item.color);
     el.style.setProperty("--pop-text", item.text);
+    var fromEl = $("turnPopFrom");
+    fromEl.innerHTML = "";
+    if (item.fromInitials && item.fromInitials !== item.initials) {
+      var dot = document.createElement("span");
+      dot.className = "from-dot"; dot.setAttribute("aria-hidden", "true");
+      var ft = document.createElement("span");
+      ft.textContent = item.fromInitials;
+      var ar = document.createElement("span");
+      ar.className = "from-arrow"; ar.textContent = "➜";
+      var tt = document.createElement("span");
+      tt.textContent = item.initials;
+      fromEl.appendChild(dot); fromEl.appendChild(ft);
+      fromEl.appendChild(ar); fromEl.appendChild(tt);
+      fromEl.style.display = "";
+    } else {
+      fromEl.style.display = "none";
+    }
     $("turnPopKicker").textContent = item.kicker;
     $("turnPopAvatar").textContent = item.initials;
-    $("turnPopName").textContent = item.name;
+    setTurnPopName(item.name);
     $("turnPopMeta").textContent = item.meta;
     $("turnPopSub").textContent = item.sub;
+    updateTurnPopMuteBtn();
     el.setAttribute("aria-label", item.kicker + ": " + item.name + ", " + item.meta);
-    // Subtle confetti/particle burst in player colour + gold + white.
-    var box = $("turnPopParticles");
-    box.innerHTML = "";
-    if (!turnPopReducedMotion()) {
-      var cols = [item.color, "#f5b942", "#ffffff", item.color];
-      for (var i = 0; i < 26; i++) {
-        var sp = document.createElement("span");
-        var ang = Math.random() * Math.PI * 2;
-        var dist = 95 + Math.random() * 175;
-        sp.style.setProperty("--x", Math.round(Math.cos(ang) * dist) + "px");
-        sp.style.setProperty("--y", Math.round(Math.sin(ang) * dist * 0.82 - 34) + "px");
-        sp.style.setProperty("--r", Math.round(Math.random() * 420 - 210) + "deg");
-        sp.style.setProperty("--d", Math.round(Math.random() * 130) + "ms");
-        sp.style.setProperty("--s", (5 + Math.random() * 6).toFixed(1) + "px");
-        sp.style.setProperty("--br", Math.random() < 0.45 ? "2px" : "50%");
-        sp.style.setProperty("--c", cols[i % cols.length]);
-        box.appendChild(sp);
-      }
-    }
+    burstTurnConfetti(item);
     // Restart CSS animations even when queued back-to-back.
     el.classList.remove("show", "leaving");
     void el.offsetWidth;
     el.classList.add("show");
-    // ~1.6s normally; a queued backlog catches up a little faster.
-    var dur = turnPopQueue.length >= 3 ? 800
-      : turnPopQueue.length >= 1 ? 1100 : 1600;
+    turnPopHaptic();
+    playTurnChime();
+    // ~2s normally; a queued backlog catches up a little faster.
+    var dur = turnPopReducedMotion() ? 1300
+      : turnPopQueue.length >= 3 ? 1050
+      : turnPopQueue.length >= 1 ? 1450 : 2000;
     if (turnPopTimer) clearTimeout(turnPopTimer);
     turnPopTimer = setTimeout(dismissTurnPop, dur);
   }
@@ -1525,7 +1754,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (el) el.classList.remove("show", "leaving");
       showNextTurnPop();
       if (!turnPopShowing && !turnPopQueue.length) scheduleBotTurn();
-    }, turnPopReducedMotion() ? 40 : 190);
+    }, turnPopReducedMotion() ? 40 : 270);
   }
 
   /* ---------- Board Generation (19 Hexes, 54 Vertices, 72 Edges, 9 Ports) ---------- */
@@ -7851,6 +8080,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     $("dismissErrorBtn").addEventListener("click", function () { $("errorBanner").classList.add("hidden"); });
     var turnPopEl = $("turnPop");
     if (turnPopEl) turnPopEl.addEventListener("click", dismissTurnPop);
+    var turnPopMuteEl = $("turnPopMute");
+    if (turnPopMuteEl) turnPopMuteEl.addEventListener("click", toggleTurnPopMute);
+    updateTurnPopMuteBtn();
 
     // Setup Screen Events
     $("countRow").addEventListener("click", function (ev) {
