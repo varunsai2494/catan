@@ -579,6 +579,71 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 }
 .ohs-chip.zero { opacity: 0.38; }
 .ohs-meta { margin-left: auto; font-size: 11.5px; color: var(--muted); font-weight: 700; }
+
+/* 3D resource water wheel: paddles around a horizontal axle (rotateX).
+   Drag up/down to spin; the front paddle sits upright and enlarged,
+   the label plate on each paddle counter-rotates so every count stays
+   readable. Own private hand only. */
+#resourceWheel {
+  flex-shrink: 0; position: relative; z-index: 33;
+  background: linear-gradient(180deg, rgba(16,34,52,0.98), rgba(9,20,32,0.98));
+  border-top: 1px solid rgba(245,185,66,0.35); padding: 2px 10px 4px;
+}
+.wheel-head { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:800; }
+.wheel-head .wheel-front { color: var(--gold); font-weight:800; }
+.wheel-head button { margin-left:auto; padding:2px 10px; font-size:12px; }
+.wheel-stage {
+  position:relative; height:172px; overflow:hidden; touch-action:none;
+  perspective:820px; perspective-origin:50% 42%; cursor:grab;
+}
+.wheel-stage:active { cursor:grabbing; }
+.wheel-rim { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); pointer-events:none; }
+.wheel-rotor { position:absolute; inset:0; transform-style:preserve-3d; }
+.wheel-card {
+  position:absolute; left:50%; top:50%; width:128px; height:80px;
+  margin:-40px 0 0 -64px; padding:0; border:none; background:transparent;
+  transform-style:preserve-3d; will-change:transform;
+}
+.wheel-card:active { transform:none; } /* JS transform wins; no press shrink */
+.wheel-paddle {
+  position:absolute; inset:0; border-radius:10px; overflow:hidden;
+  border:2px solid rgba(62,39,22,0.95);
+  background:
+    repeating-linear-gradient(0deg, rgba(0,0,0,0.16) 0 2px, transparent 2px 16px),
+    linear-gradient(180deg,#8a5a33,#6b4226 55%,#54331d);
+  box-shadow: inset 0 0 0 2px rgba(255,225,170,0.18), 0 10px 22px rgba(0,0,0,0.5);
+  backface-visibility:hidden;
+}
+.wheel-paddle img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0.88; }
+.wheel-paddle::after { content:""; position:absolute; inset:0;
+  background:linear-gradient(180deg,rgba(255,244,214,0.10),rgba(0,0,0,0.28)); }
+.wheel-face {
+  position:absolute; left:50%; top:50%; width:108px; height:66px;
+  margin:-33px 0 0 -54px; border-radius:10px; pointer-events:none;
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:0;
+  background:rgba(8,18,28,0.72); border:1px solid rgba(255,235,190,0.55);
+  box-shadow:0 6px 16px rgba(0,0,0,0.45); transform-style:preserve-3d;
+}
+.wheel-face .wf-name { font-size:11px; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; color:#ffe9b8; }
+.wheel-face .wf-count { font-size:34px; line-height:1; font-weight:900; color:#fff;
+  text-shadow:0 2px 8px rgba(0,0,0,0.7); }
+.wheel-face .wf-sub { font-size:9.5px; font-weight:700; color:var(--muted); }
+.wheel-card.zero .wheel-face { opacity:0.55; }
+.wheel-card.front .wheel-face { border-color:var(--gold); background:rgba(8,18,28,0.82); }
+.wheel-card.count-pop .wf-count { animation:wheelPop 0.45s ease; }
+@keyframes wheelPop { 0%{transform:scale(1)} 40%{transform:scale(1.45); color:var(--gold)} 100%{transform:scale(1)} }
+.wheel-anim .wheel-card, .wheel-anim .wheel-face { transition:transform 0.45s cubic-bezier(0.22,1,0.36,1), opacity 0.3s ease; }
+.wheel-nav {
+  position:absolute; right:2px; width:34px; height:34px; border-radius:50%;
+  padding:0; font-size:14px; z-index:60; background:rgba(18,34,51,0.9);
+}
+#wheelPrevBtn { top:18px; } #wheelNextBtn { bottom:18px; }
+.wheel-hint { text-align:center; font-size:10.5px; color:var(--muted); font-weight:700; }
+.ohs-wheel-toggle { padding:3px 10px; font-size:12px; border-radius:999px; flex-shrink:0; }
+@media (prefers-reduced-motion: reduce) {
+  .wheel-anim .wheel-card, .wheel-anim .wheel-face { transition:none; }
+  .wheel-card.count-pop .wf-count { animation:none; }
+}
 /* Confirmation sheet: preview first, nothing is final until Confirm */
 .confirm-sheet { text-align: left; }
 .confirm-kicker { font-size: 10.5px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; color: var(--gold); margin-bottom: 4px; }
@@ -647,6 +712,32 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     <div id="mapTurnWidget"></div>
   </main>
 
+
+  <section id="resourceWheel" class="hidden" aria-label="Your resources, 3D water wheel">
+    <div class="wheel-head">
+      <span id="wheelTitle">🎡 Your resources</span>
+      <span class="wheel-front" id="wheelFrontLabel" aria-live="polite"></span>
+      <button type="button" id="wheelCloseBtn" class="btn-ghost" aria-label="Hide resource wheel">Hide ▾</button>
+    </div>
+    <div class="wheel-stage" id="wheelStage" role="group"
+         aria-label="3D resource water wheel. Drag up or down to spin, or use the arrow buttons. Tap a card to bring it to the front.">
+      <svg class="wheel-rim" width="320" height="172" viewBox="0 0 320 172" aria-hidden="true">
+        <g stroke="#7a4e2a" stroke-width="3" opacity="0.85" id="wheelSpokes"></g>
+        <ellipse cx="86" cy="86" rx="27" ry="78" fill="none" stroke="#8a5a33" stroke-width="9"/>
+        <ellipse cx="234" cy="86" rx="27" ry="78" fill="none" stroke="#8a5a33" stroke-width="9"/>
+        <ellipse cx="86" cy="86" rx="27" ry="78" fill="none" stroke="rgba(255,225,170,0.35)" stroke-width="2"/>
+        <ellipse cx="234" cy="86" rx="27" ry="78" fill="none" stroke="rgba(255,225,170,0.35)" stroke-width="2"/>
+        <rect x="78" y="80" width="164" height="12" rx="6" fill="#5d3a20" stroke="rgba(255,225,170,0.4)"/>
+        <circle cx="86" cy="86" r="10" fill="#3e2716" stroke="#c89b62" stroke-width="3"/>
+        <circle cx="234" cy="86" r="10" fill="#3e2716" stroke="#c89b62" stroke-width="3"/>
+      </svg>
+      <div class="wheel-rotor" id="wheelRotor"></div>
+      <button type="button" class="wheel-nav" id="wheelPrevBtn" aria-label="Spin wheel to previous resource">▲</button>
+      <button type="button" class="wheel-nav" id="wheelNextBtn" aria-label="Spin wheel to next resource">▼</button>
+    </div>
+    <div class="wheel-hint">Drag up / down to spin · tap a card to bring it front</div>
+  </section>
+
   <section id="ownHandStrip" aria-label="Your hand"></section>
 
   <nav id="stickyActionBar" aria-label="Current action">
@@ -693,7 +784,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v23"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v24"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -992,7 +1083,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     pendingBuild: null,     // {kind:'edge'|'vertex', id, mode, at} remote build awaiting host state
     pendingConfirm: null,   // {title, detail, confirmLabel, preview, onConfirm, onCancel}
     confirmBypass: false,   // true only while executing a confirmed action
-    dismissedEventId: null  // lastEvent id the user dismissed locally
+    dismissedEventId: null, // lastEvent id the user dismissed locally
+    wheelOpen: true,        // 3D resource water wheel visible (persisted locally)
+    wheelRot: 0,            // wheel rotation degrees around horizontal axle
+    wheelCounts: null       // last counts shown, for pop animation
   };
 
 
@@ -5506,7 +5600,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!el || !state) return;
     var pid = sync.room ? sync.mySlot : activePlayer().id;
     if (pid === null || pid === undefined || !getPlayer(pid)) {
-      el.classList.add("hidden"); el.innerHTML = ""; return;
+      el.classList.add("hidden"); el.innerHTML = ""; renderResourceWheel(null, true); return;
     }
     el.classList.remove("hidden");
     var p = getPlayer(pid);
@@ -5529,7 +5623,214 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       '<span class="ohs-res">' + chips + "</span>" +
       '<span class="ohs-meta">🎴 ' + devN + " · " + displayVP(pid) +
         (canSeePrivateVP(pid) ? " VP total" : " VP") +
-        " · tap for actions</span>";
+        " · tap for actions</span>" +
+      (locked ? "" :
+        '<button type="button" class="ohs-wheel-toggle" data-wheel-toggle="1" aria-expanded="' +
+        (ui.wheelOpen ? "true" : "false") + '" aria-label="Toggle 3D resource wheel">🎡 ' +
+        (ui.wheelOpen ? "Hide wheel" : "Wheel") + "</button>");
+    renderResourceWheel(pid, locked);
+  }
+
+
+  /* ---------- 3D resource water wheel (own private hand only) ----------
+     Vertical wheel on a horizontal axle: the 5 resource cards are paddles
+     around the rim (rotateX), drag up/down spins it with inertia and it
+     snaps so one paddle faces you upright, enlarged, count big. Each
+     paddle's label plate counter-rotates so all five counts stay readable
+     (back paddles smaller/dimmer). Counts come only from your own slot
+     (sync) or the active player (offline, PIN-locked hands stay hidden). */
+  var WHEEL_R = 60, WHEEL_STEP = 72;
+  function wheelFrontIndex() {
+    var i = Math.round(-ui.wheelRot / WHEEL_STEP) % RESOURCES.length;
+    return (i + RESOURCES.length) % RESOURCES.length;
+  }
+  function buildWheelCards() {
+    var rotor = $("wheelRotor");
+    if (!rotor || (rotor.children && rotor.children.length)) return;
+    var spokes = "";
+    for (var sIdx = 0; sIdx < 2; sIdx++)
+      for (var i = 0; i < RESOURCES.length; i++)
+        spokes += '<line data-wheel-spoke="' + sIdx + "-" + i + '" x1="' +
+          (sIdx ? 234 : 86) + '" y1="86" x2="86" y2="86"/>';
+    $("wheelSpokes").innerHTML = spokes;
+    rotor.innerHTML = RESOURCES.map(function (r, i) {
+      return '<button type="button" class="wheel-card" data-wheel-card="' + i +
+        '" data-wheel-res="' + r + '" aria-label="' + RES_META[r].name + ', 0 cards">' +
+        '<span class="wheel-paddle">' +
+          (typeof TERRAIN_IMG !== "undefined" && TERRAIN_IMG[r]
+            ? '<img alt="" draggable="false" src="' + TERRAIN_IMG[r] + '">' : "") +
+        '</span>' +
+        '<span class="wheel-face"><span class="wf-name">' + RES_META[r].icon + " " +
+          RES_META[r].name + '</span><span class="wf-count" data-wheel-count="' + r +
+          '">0</span><span class="wf-sub">cards</span></span></button>';
+    }).join("");
+  }
+  function layoutWheel() {
+    var rotor = $("wheelRotor");
+    if (!rotor) return;
+    if (!rotor.children) return;
+    var front = wheelFrontIndex();
+    var spokeEls = $("wheelSpokes") ? $("wheelSpokes").children : null;
+    for (var i = 0; i < rotor.children.length; i++) {
+      var card = rotor.children[i];
+      var a = i * WHEEL_STEP + ui.wheelRot;
+      var rad = a * Math.PI / 180, cos = Math.cos(rad);
+      var scale = 0.55 + 0.53 * Math.max(0, cos);       // front ~1.08, back 0.55
+      card.style.transform = "rotateX(" + a.toFixed(2) + "deg) translateZ(" +
+        WHEEL_R + "px) scale(" + scale.toFixed(3) + ")";
+      card.style.zIndex = String(20 + Math.round(cos * 10));
+      card.style.opacity = String(0.45 + 0.55 * ((cos + 1) / 2));
+      card.classList.toggle("front", i === front);
+      var face = card.querySelector(".wheel-face");
+      if (face) face.style.transform = "rotateX(" + (-a).toFixed(2) + "deg)";
+      // Spokes follow the paddles on both wooden side rims.
+      for (var sIdx = 0; sIdx < 2; sIdx++) {
+        var line = spokeEls ? spokeEls[sIdx * RESOURCES.length + i] : null;
+        if (line) {
+          var cx = sIdx ? 234 : 86;
+          line.setAttribute("x2", (cx + 27 * cos).toFixed(1));
+          line.setAttribute("y2", (86 - 78 * Math.sin(rad)).toFixed(1));
+        }
+      }
+    }
+  }
+  function renderResourceWheel(pid, locked) {
+    var panel = $("resourceWheel");
+    if (!panel) return;
+    var show = ui.wheelOpen && pid !== null && pid !== undefined &&
+      !locked && state && getPlayer(pid) && canViewHand(pid);
+    panel.classList.toggle("hidden", !show);
+    if (!show) return;
+    buildWheelCards();
+    var p = getPlayer(pid);
+    $("wheelTitle").textContent = "🎡 " + (sync.room ? "Your resources" : p.name + "'s resources") +
+      " (" + totalCards(p.resources) + ")";
+    var prev = ui.wheelCounts || {};
+    var next = {};
+    RESOURCES.forEach(function (r, i) {
+      var q = p.resources[r] || 0;
+      next[r] = q;
+      var rotorEl = $("wheelRotor");
+      var card = rotorEl && rotorEl.children ? rotorEl.children[i] : null;
+      var countEl = card && card.querySelector ? card.querySelector(".wf-count") : null;
+      if (countEl) countEl.textContent = String(q);
+      if (card) {
+        card.classList.toggle("zero", q === 0);
+        card.setAttribute("aria-label", RES_META[r].name + ", " + q +
+          (q === 1 ? " card" : " cards") + (i === wheelFrontIndex() ? ", at the front" : "") +
+          ". Tap to bring to front.");
+        if (prev[r] !== undefined && prev[r] !== q) {
+          card.classList.remove("count-pop");
+          void card.offsetWidth; // restart animation
+          card.classList.add("count-pop");
+        }
+      }
+    });
+    ui.wheelCounts = next;
+    var fr = RESOURCES[wheelFrontIndex()];
+    $("wheelFrontLabel").textContent = RES_META[fr].icon + " " + RES_META[fr].name +
+      " × " + (p.resources[fr] || 0);
+    layoutWheel();
+  }
+  function setWheelOpen(open) {
+    ui.wheelOpen = !!open;
+    try { localStorage.setItem("catan_wheel_open", ui.wheelOpen ? "1" : "0"); } catch (e) {}
+    renderOwnHandStrip();
+  }
+  function spinWheelTo(rot, animate) {
+    var stage = $("wheelStage");
+    if (stage) stage.classList.toggle("wheel-anim", !!animate);
+    ui.wheelRot = rot;
+    layoutWheel();
+    // Refresh front label / aria without rebuilding the DOM mid-spin.
+    if (state) {
+      var pid = sync.room ? sync.mySlot : activePlayer().id;
+      var p = pid !== null && pid !== undefined ? getPlayer(pid) : null;
+      if (p && canViewHand(pid)) {
+        var fr = RESOURCES[wheelFrontIndex()];
+        $("wheelFrontLabel").textContent = RES_META[fr].icon + " " + RES_META[fr].name +
+          " × " + (p.resources[fr] || 0);
+      }
+    }
+    if (animate) setTimeout(function () {
+      var st = $("wheelStage"); if (st) st.classList.remove("wheel-anim");
+    }, 480);
+  }
+  function snapWheel() {
+    spinWheelTo(Math.round(ui.wheelRot / WHEEL_STEP) * WHEEL_STEP, true);
+  }
+  function bringWheelCardFront(i) {
+    // Shortest spin that puts card i at the front (angle 0 mod 360).
+    var target = -i * WHEEL_STEP;
+    var turns = Math.round((ui.wheelRot - target) / 360);
+    spinWheelTo(target + turns * 360, true);
+  }
+  function initResourceWheel() {
+    try {
+      var saved = localStorage.getItem("catan_wheel_open");
+      if (saved !== null) ui.wheelOpen = saved === "1";
+    } catch (e) {}
+    var stage = $("wheelStage");
+    if (!stage) return;
+    buildWheelCards();
+    var drag = null, inertia = null;
+    function stopInertia() { if (inertia) { cancelAnimationFrame(inertia); inertia = null; } }
+    stage.addEventListener("pointerdown", function (ev) {
+      if (ev.target.closest(".wheel-nav")) return;
+      stopInertia();
+      stage.classList.remove("wheel-anim");
+      drag = { y: ev.clientY, rot: ui.wheelRot, moved: 0, lastY: ev.clientY,
+               lastT: performance.now(), vel: 0 };
+      try { stage.setPointerCapture(ev.pointerId); } catch (e) {}
+    });
+    stage.addEventListener("pointermove", function (ev) {
+      if (!drag) return;
+      var dy = ev.clientY - drag.y;
+      drag.moved = Math.max(drag.moved, Math.abs(dy));
+      var now = performance.now(), dt = Math.max(1, now - drag.lastT);
+      drag.vel = (ev.clientY - drag.lastY) / dt; // px per ms
+      drag.lastY = ev.clientY; drag.lastT = now;
+      // Drag down = front paddle follows your finger down.
+      spinWheelTo(drag.rot - dy * 0.55, false);
+    });
+    function endDrag(ev) {
+      if (!drag) return;
+      var wasTap = drag.moved < 7, vel = drag.vel;
+      ui.wheelSuppressClick = !wasTap;
+      drag = null;
+      if (wasTap) {
+        var card = ev.target.closest("[data-wheel-card]");
+        if (card) { bringWheelCardFront(Number(card.getAttribute("data-wheel-card"))); return; }
+        snapWheel(); return;
+      }
+      // Inertia, then snap to the nearest paddle.
+      var v = -vel * 0.55 * 16; // deg per frame-ish
+      (function glide() {
+        if (Math.abs(v) < 0.6) { snapWheel(); return; }
+        spinWheelTo(ui.wheelRot + v, false);
+        v *= 0.92;
+        inertia = requestAnimationFrame(glide);
+      })();
+    }
+    stage.addEventListener("pointerup", endDrag);
+    stage.addEventListener("pointercancel", function () { drag = null; snapWheel(); });
+    $("wheelPrevBtn").addEventListener("click", function () {
+      stopInertia(); spinWheelTo((Math.round(ui.wheelRot / WHEEL_STEP) + 1) * WHEEL_STEP, true);
+    });
+    $("wheelNextBtn").addEventListener("click", function () {
+      stopInertia(); spinWheelTo((Math.round(ui.wheelRot / WHEEL_STEP) - 1) * WHEEL_STEP, true);
+    });
+    $("wheelCloseBtn").addEventListener("click", function () { setWheelOpen(false); });
+    stage.addEventListener("click", function (ev) {
+      // Keyboard Enter/Space on a card (pointer taps handled in endDrag).
+      if (ui.wheelSuppressClick) { ui.wheelSuppressClick = false; return; }
+      var card = ev.target.closest ? ev.target.closest("[data-wheel-card]") : null;
+      if (card && ev.detail === 0) bringWheelCardFront(Number(card.getAttribute("data-wheel-card")));
+    });
+    stage.addEventListener("keydown", function (ev) {
+      if (ev.key === "ArrowDown") { ev.preventDefault(); $("wheelNextBtn").click(); }
+      if (ev.key === "ArrowUp") { ev.preventDefault(); $("wheelPrevBtn").click(); }
+    });
   }
 
   function renderBottomDock() {
@@ -6752,10 +7053,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     });
 
     // Own-hand strip opens the full hand/actions drawer
-    $("ownHandStrip").addEventListener("click", function () {
+    $("ownHandStrip").addEventListener("click", function (ev) {
+      if (ev.target.closest("[data-wheel-toggle]")) { setWheelOpen(!ui.wheelOpen); return; }
       var pid = Number($("ownHandStrip").getAttribute("data-open-hand"));
       if (isFinite(pid)) openDrawer(pid);
     });
+    initResourceWheel();
     // Backdrop tap / Escape cancels a pending confirmation (change mind)
     $("modalBackdrop").addEventListener("click", function (ev) {
       if (ev.target && ev.target.id === "modalBackdrop" && ui.pendingConfirm) {
