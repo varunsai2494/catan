@@ -889,8 +889,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
      password. If the MQTT library CDN is unreachable, the game itself is
      unaffected: sync simply reports an error and pass-and-play continues.
      In parallel, an HTTPS fallback runs over ntfy.sh pub/sub (plain fetch
-     POST + EventSource/polling, no library, no WebSocket): the host POSTs
-     the gzip+base64 state, chunked under ntfy's 4 KB message limit, to
+     + EventSource/polling, no library, no WebSocket): the host publishes
+     the gzip+base64 state, chunked for URL length, to
      topic catan-sync-<CODE> on every change plus a 10 s heartbeat, and the
      viewer subscribes via SSE with JSON polling as a further fallback.
      Either transport delivering/connecting turns the status Live, so sync
@@ -908,7 +908,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   ];
   var SYNC_ROOM_KEY = "catan_sync_room_v1";
   var NTFY_BASE = "https://ntfy.sh";
-  var NTFY_CHUNK_CHARS = 3400; // + JSON envelope stays under ntfy's 4096-byte cap
+  var NTFY_CHUNK_CHARS = 2000; // data chars/chunk; URL-encoded envelope stays ~<2.6 KB for GET publish
   var rtc = {
     role: "host",          // 'host' | 'viewer'
     viewerConnected: false
@@ -934,7 +934,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     ntfyLive: false,       // derived: any ntfy channel below is up
     ntfySseOpen: false,
     ntfyPollOk: false,
-    ntfyPostOk: false,
+    ntfyPostOk: false, // any ntfy publish (GET or POST fallback) succeeded
     ntfyLastOkAt: 0,
     ntfyEs: null,          // viewer: state EventSource
     ntfyPresenceEs: null,  // host: presence EventSource
@@ -946,7 +946,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     ntfyLastPollAt: 0,
     ntfySeenIds: {},       // ntfy message id -> 1 (poll/SSE dedupe)
     ntfyChunks: {},        // "hostId:seq" -> partial chunk assembly
-    ntfyLastHash: "",      // host: hash of last state POSTed to ntfy
+    ntfyLastHash: "",      // host: hash of last state published to ntfy
     ntfyLastPublishAt: 0,
     ntfyPublishBusy: false,
     ntfyPending: null,     // host: latest queued ntfy publish (coalesced)
@@ -969,13 +969,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       pollCount: 0, pollLastAt: 0, pollLastStatus: "-", pollLastMsgs: 0,
       pollLastSince: "-", pollLastError: "",
       postStateCount: 0, postStateLastStatus: "-", postStateLastAt: 0,
-      postStateLastError: "", chunksSent: 0, lastParts: 0, lastEnc: "-",
+      postStateLastError: "", postStateLastMethod: "-",
+      publishLastMethod: "-", publishLastStatus: "-", publishLastAt: 0,
+      publishGetOk: 0, publishGetErr: 0, publishPostFallbackOk: 0,
+      publishPostFallbackErr: 0, lastPublishUrlLen: 0,
+      chunksSent: 0, lastParts: 0, lastEnc: "-",
       lastPayloadBytes: 0, publishSkipped: 0,
       chunksReceived: 0, chunksDuplicate: 0, reassembled: 0,
       decodeOk: 0, decodeErrors: 0, applied: 0, hashSame: 0,
       rejectedSeq: 0, rejectedRoom: 0, rejectedStale: 0, rejectedInvalid: 0,
       presenceSent: 0, presenceSentOk: 0, presenceLastStatus: "-",
-      presenceLastError: "", presenceReceived: 0, presenceLastAt: 0,
+      presenceLastError: "", presenceLastMethod: "-", presenceReceived: 0, presenceLastAt: 0,
       lastError: ""
     };
   }
@@ -994,7 +998,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function syncDiagText() {
     var d = sync.diag || freshSyncDiag();
     var lines = [];
-    lines.push("DIAGNOSTICS v7 role=" + rtc.role + " room=" + (sync.room || "-") +
+    lines.push("DIAGNOSTICS v8 role=" + rtc.role + " room=" + (sync.room || "-") +
       " status=" + sync.status + " transportLive=" + !!sync.transportLive +
       " received=" + !!sync.received + " viewers=" + activeViewerCount());
     lines.push("topics mqttState=" + (sync.room ? syncStateTopic() : "-") +
@@ -1016,8 +1020,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       " status=" + d.pollLastStatus + " msgs=" + d.pollLastMsgs +
       " since=" + d.pollLastSince + " ok=" + !!sync.ntfyPollOk +
       (d.pollLastError ? " err=" + d.pollLastError : ""));
-    lines.push("ntfyPOST(state) count=" + d.postStateCount + " last=" + agoText(d.postStateLastAt) +
-      " status=" + d.postStateLastStatus + " chunksSent=" + d.chunksSent +
+    lines.push("ntfyPublish(state) count=" + d.postStateCount + " last=" + agoText(d.postStateLastAt) +
+      " method=" + d.postStateLastMethod + " status=" + d.postStateLastStatus +
+      " getOk=" + d.publishGetOk + " getErr=" + d.publishGetErr +
+      " postFallbackOk=" + d.publishPostFallbackOk + " postFallbackErr=" + d.publishPostFallbackErr +
+      " lastUrlLen=" + d.lastPublishUrlLen + " chunksSent=" + d.chunksSent +
       " lastParts=" + d.lastParts + " enc=" + d.lastEnc + " payloadBytes=" + d.lastPayloadBytes +
       " seqSent=" + d.stateSeqSent + " skipped=" + d.publishSkipped +
       " backoffUntil=" + (sync.ntfyBackoffUntil > Date.now() ? Math.ceil((sync.ntfyBackoffUntil - Date.now()) / 1000) + "s" : "-") +
@@ -1031,7 +1038,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     lines.push("rejected seq=" + d.rejectedSeq + " room=" + d.rejectedRoom +
       " stale=" + d.rejectedStale + " invalid=" + d.rejectedInvalid);
     lines.push("presence sent=" + d.presenceSent + " ok=" + d.presenceSentOk +
-      " status=" + d.presenceLastStatus + " received=" + d.presenceReceived +
+      " method=" + d.presenceLastMethod + " status=" + d.presenceLastStatus + " received=" + d.presenceReceived +
       " lastReceived=" + agoText(d.presenceLastAt) +
       (d.presenceLastError ? " err=" + d.presenceLastError : ""));
     lines.push("heartbeat count=" + d.heartbeats + " last=" + agoText(d.lastHeartbeatAt));
@@ -1338,39 +1345,74 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       throw err;
     });
   }
-  function ntfyPost(topic, body, kind) {
-    return ntfyFetch(NTFY_BASE + "/" + topic, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=UTF-8" },
-      body: body
-    }).then(function (res) {
+  /* Publish one ntfy message. Live diagnostics (v7): GET/SSE/poll to
+     ntfy.sh work on both devices but fetch POST fails ("Load failed" /
+     "Failed to fetch") before any chunk is sent, so publish via ntfy's
+     GET endpoint /<topic>/publish?message=<urlencoded> first and only
+     fall back to POST if the GET fails (fetch error or non-OK). A retry
+     after an ambiguous failure can duplicate a message; state chunks,
+     presence, and stop/leave are all idempotent on the receiving side. */
+  function ntfyPublish(topic, body, kind) {
+    var getUrl = NTFY_BASE + "/" + encodeURIComponent(topic) +
+      "/publish?message=" + encodeURIComponent(body);
+    sync.diag.lastPublishUrlLen = getUrl.length;
+    function record(method, status, errMsg) {
+      sync.diag.publishLastMethod = method;
+      sync.diag.publishLastStatus = status;
+      sync.diag.publishLastAt = Date.now();
       if (kind === "state") {
-        sync.diag.postStateLastStatus = res.status;
+        sync.diag.postStateLastMethod = method;
+        sync.diag.postStateLastStatus = status;
         sync.diag.postStateLastAt = Date.now();
-        if (res.ok) sync.diag.postStateLastError = "";
+        sync.diag.postStateLastError = errMsg || "";
       } else if (kind === "presence") {
-        sync.diag.presenceLastStatus = res.status;
-        if (res.ok) { sync.diag.presenceSentOk++; sync.diag.presenceLastError = ""; }
+        sync.diag.presenceLastMethod = method;
+        sync.diag.presenceLastStatus = status;
+        if (!errMsg) { sync.diag.presenceSentOk++; sync.diag.presenceLastError = ""; }
+        else sync.diag.presenceLastError = errMsg;
       }
       diagTouch();
-      if (!res.ok) throw new Error("ntfy HTTP " + res.status);
+    }
+    function attempt(method) {
+      var req = method === "GET"
+        ? ntfyFetch(getUrl, { method: "GET", cache: "no-store" })
+        : ntfyFetch(NTFY_BASE + "/" + encodeURIComponent(topic), {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=UTF-8" },
+            body: body
+          });
+      return req.then(function (res) {
+        if (!res.ok) throw new Error("ntfy HTTP " + res.status);
+        return res;
+      });
+    }
+    return attempt("GET").then(function (res) {
+      sync.diag.publishGetOk++;
+      record("GET", res.status, "");
       return res;
-    }, function (err) {
-      var msg = String((err && err.message) || err);
-      if (kind === "state") {
-        sync.diag.postStateLastStatus = "fetch-error";
-        sync.diag.postStateLastAt = Date.now();
-        sync.diag.postStateLastError = msg;
-      } else if (kind === "presence") {
-        sync.diag.presenceLastStatus = "fetch-error";
-        sync.diag.presenceLastError = msg;
-      }
-      diagErr("ntfyPOST " + (kind || topic), err);
-      throw err;
+    }, function (getErr) {
+      sync.diag.publishGetErr++;
+      record("GET", /ntfy HTTP/.test(String(getErr && getErr.message || ""))
+        ? String(getErr.message).replace("ntfy HTTP ", "") : "fetch-error",
+        String((getErr && getErr.message) || getErr));
+      return attempt("POST").then(function (res) {
+        sync.diag.publishPostFallbackOk++;
+        record("POST", res.status, "");
+        return res;
+      }, function (postErr) {
+        sync.diag.publishPostFallbackErr++;
+        var msg = String((postErr && postErr.message) || postErr);
+        record("POST", /ntfy HTTP/.test(msg)
+          ? msg.replace("ntfy HTTP ", "") : "fetch-error",
+          "GET failed (" + String((getErr && getErr.message) || getErr) +
+            "); POST fallback failed (" + msg + ")");
+        diagErr("ntfyPublish " + (kind || topic), postErr);
+        throw postErr;
+      });
     });
   }
 
-  /* Host: POST compressed state, chunked. Dedupes unchanged state within
+  /* Host: publish compressed state, chunked. Dedupes unchanged state within
      9 s (the 10 s heartbeat forces a repost so late/SSE-only viewers and
      ntfy's cache always have a fresh copy); bursts coalesce to the latest. */
   function publishNtfyState(payloadObj, payload, hash, gen, force) {
@@ -1437,7 +1479,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       chunks.forEach(function (chunk, idx) {
         chain = chain.then(function () {
           if (job.gen !== sync.generation) throw new Error("superseded");
-          return ntfyPost("catan-sync-" + job.room, JSON.stringify({
+          return ntfyPublish("catan-sync-" + job.room, JSON.stringify({
             v: 1, k: "state", room: job.room, hostId: job.hostId,
             seq: job.seq, part: idx, parts: chunks.length,
             enc: packed.enc, ts: Date.now(), data: chunk
@@ -1476,7 +1518,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!leave && now - sync.ntfyLastPresenceAt < 25000) return;
     sync.ntfyLastPresenceAt = now;
     sync.diag.presenceSent++;
-    ntfyPost(ntfyPresenceTopic(), JSON.stringify({
+    ntfyPublish(ntfyPresenceTopic(), JSON.stringify({
       v: 1, k: leave ? "leave" : "presence", room: sync.room,
       clientId: sync.clientId, ts: now
     }), "presence").then(function () {
@@ -1919,15 +1961,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     stopNtfyTransports();
     if (typeof fetch !== "undefined" && prevRoom && clearRetained && prevRole === "host") {
       try {
-        ntfyPost("catan-sync-" + prevRoom, JSON.stringify({
-          v: 1, k: "stop", room: prevRoom, hostId: sync.hostId, seq: sync.seq
-        })).catch(function () {});
+        ntfyPublish("catan-sync-" + prevRoom, JSON.stringify({
+          v: 1, k: "stop", room: prevRoom, hostId: sync.hostId, seq: sync.seq, ts: Date.now()
+        }), "stop").catch(function () {});
       } catch (e) {}
     } else if (typeof fetch !== "undefined" && prevRoom && prevRole === "viewer") {
       try {
-        ntfyPost("catan-sync-" + prevRoom + "-presence", JSON.stringify({
+        ntfyPublish("catan-sync-" + prevRoom + "-presence", JSON.stringify({
           v: 1, k: "leave", room: prevRoom, clientId: sync.clientId, ts: Date.now()
-        })).catch(function () {});
+        }), "presence").catch(function () {});
       } catch (e) {}
     }
     if (clearRetained && rtc.role === "host" && sync.room) {
@@ -1999,7 +2041,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     parts.push("MQTT " + syncConnectedCount() + "/" + SYNC_BROKERS.length);
     parts.push("ntfy SSE " + (sync.ntfySseOpen ? "open" : "closed"));
     parts.push("poll " + sync.diag.pollLastStatus + "/" + sync.diag.pollLastMsgs + "msg");
-    if (rtc.role === "host") parts.push("POST " + sync.diag.postStateLastStatus);
+    if (rtc.role === "host") parts.push("publish " + sync.diag.postStateLastMethod + " " + sync.diag.postStateLastStatus);
     return parts.join(", ");
   }
   function syncStatusText() {
