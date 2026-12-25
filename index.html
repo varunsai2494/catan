@@ -368,6 +368,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   margin-top: 4px; padding: 3px 6px; font-size: 10.5px; border-radius: 6px;
   background: #b91c1c; border-color: #f87171; color: #fff; width: 100%;
 }
+.discard-counter { display:flex; align-items:center; justify-content:center; gap:4px; margin-top:4px; width:100%; }
+.discard-counter button { flex:1; padding:6px 0; font-size:15px; font-weight:800; border-radius:7px; }
+.discard-counter .dc-n { min-width:16px; font-weight:800; font-size:14px; }
+.res-card.discard-selected { outline:2px solid #f87171; background:rgba(185,28,28,.18); }
+#confirmDiscardBtn { width:100%; padding:12px; font-size:15px; font-weight:800; }
+#confirmDiscardBtn:disabled { opacity:.45; }
 
 /* Action Sections */
 .sec-label { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 6px; }
@@ -878,7 +884,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     robberHop: false,
     tradeMode: null,        // null | 'create' | 'counter'
     tradeGive: emptyHand(),
-    tradeWant: emptyHand()
+    tradeWant: emptyHand(),
+    discardSelection: null, // {pid, cards:emptyHand()} local selection, never synced
+    discardAutoTimer: null
   };
 
 
@@ -1578,7 +1586,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         case "hex": onHexClick(env.hid); break;
         case "roll": triggerDiceRoll(); break;
         case "endTurn": endTurn(); break;
-        case "discard": onDiscardOne(pid, env.res); break;
+        case "discard": onDiscardCards(pid, env.cards || (env.res ? (function(){var c=emptyHand();c[env.res]=1;return c;})() : emptyHand())); break;
         case "steal": executeSteal(env.victimId); break;
         case "buyDev": buyDevCard(); break;
         case "playDev": playDevCard(env.cardId, env.picks); break;
@@ -2882,6 +2890,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       sync.diag.heartbeats++;
       sync.diag.lastHeartbeatAt = Date.now();
       if (role === "host") {
+        if (state && (state.phase === "DISCARD" || state.phase === "STEAL")) renderAll(); // repair stuck phases
         publishSyncState("heartbeat");
         scheduleBotTurn(); // resume/reconnect safety net
       } else {
@@ -3747,28 +3756,140 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     renderAll();
   }
 
-  function onDiscardOne(pid, res) {
-    if (!state || state.phase !== "DISCARD") return;
-    if (gateActor(pid, { type: "discard", res: res }) !== "local") return;
-    var p = getPlayer(pid);
-    if (!p || (p.resources[res] || 0) <= 0) return;
-    var entryIdx = -1;
+  function discardNeedFor(pid) {
+    if (!state || state.phase !== "DISCARD") return 0;
+    for (var i = 0; i < state.discardQueue.length; i++) {
+      if (state.discardQueue[i].playerId === pid) return state.discardQueue[i].needed;
+    }
+    return 0;
+  }
+  function sanitizeDiscardCards(cards) {
+    var out = emptyHand();
+    if (!cards || typeof cards !== "object") return out;
+    RESOURCES.forEach(function (r) {
+      var n = Math.floor(Number(cards[r]) || 0);
+      out[r] = isFinite(n) && n > 0 ? n : 0;
+    });
+    return out;
+  }
+  /* Batch discard: one action for the whole selection. Legacy single-card
+     actions ({res}) are converted by the host handler / onDiscardOne.
+     An empty bundle is a repair request: host clamps an unsatisfiable
+     queue entry to the actual hand instead of soft-locking. */
+  function onDiscardCards(pid, cards) {
+    if (!state || state.phase !== "DISCARD") return false;
+    cards = sanitizeDiscardCards(cards);
+    var gate = gateActor(pid, { type: "discard", cards: cards });
+    if (gate === "remote") return true; // batch sent to host for validation
+    if (gate !== "local") return false;
+    var p = getPlayer(pid), entryIdx = -1;
     for (var i = 0; i < state.discardQueue.length; i++) {
       if (state.discardQueue[i].playerId === pid) { entryIdx = i; break; }
     }
-    if (entryIdx === -1) return;
-    p.resources[res]--;
-    state.discardQueue[entryIdx].needed--;
+    if (!p || entryIdx === -1) return false;
+    var needed = state.discardQueue[entryIdx].needed;
+    var total = totalCards(cards);
+    if (total === 0) {
+      // Repair: needed exceeds actual hand (or hand is empty) -> clamp.
+      var actual = totalCards(p.resources);
+      if (needed > actual) {
+        if (actual > 0) state.discardQueue[entryIdx].needed = actual;
+        else state.discardQueue.splice(entryIdx, 1);
+        if (state.discardQueue.length === 0) {
+          state.phase = "MOVE_ROBBER";
+          showToast("Discards done! Tap a hex to move the Robber.");
+        }
+        saveState(); renderAll();
+        return true;
+      }
+      return false;
+    }
+    if (total > needed) { showToast("Select exactly " + needed + " card(s) to discard."); return false; }
+    for (var j = 0; j < RESOURCES.length; j++) {
+      var r = RESOURCES[j];
+      if (cards[r] > (p.resources[r] || 0)) {
+        showToast("You don't have that many " + RES_META[r].name + " cards.");
+        return false;
+      }
+    }
+    RESOURCES.forEach(function (r2) { p.resources[r2] -= cards[r2]; });
+    p.resourceCount = totalCards(p.resources);
+    state.discardQueue[entryIdx].needed -= total;
     if (state.discardQueue[entryIdx].needed <= 0) {
       state.discardQueue.splice(entryIdx, 1);
-      addLog(p.name + " finished discarding.");
-      if (ui.drawerPlayerId === pid) closeDrawer();
+      addLog(p.name + " discarded " + total + " card(s) and finished discarding.");
+      if (ui.discardSelection && ui.discardSelection.pid === pid) clearDiscardSelection();
+      if (ui.drawerPlayerId === pid && state.discardQueue.length === 0) closeDrawer();
+    } else {
+      addLog(p.name + " discarded " + total + " card(s).");
     }
     if (state.discardQueue.length === 0) {
       state.phase = "MOVE_ROBBER";
       showToast("All discards done! Tap a hex to move the Robber.");
     }
     saveState(); renderAll();
+    return true;
+  }
+  function onDiscardOne(pid, res) {
+    var cards = emptyHand();
+    if (RESOURCES.indexOf(res) !== -1) cards[res] = 1;
+    return onDiscardCards(pid, cards);
+  }
+  /* Local discard selection (+/- counters). Kept in ui only, preserved
+     across re-renders/state syncs, clamped to hand + needed. Confirm
+     sends ONE batch action; reaching exactly N auto-confirms after a
+     short grace period (minus tap cancels) as a stuck-proof fallback. */
+  function clearDiscardSelection() {
+    ui.discardSelection = null;
+    if (ui.discardAutoTimer) { clearTimeout(ui.discardAutoTimer); ui.discardAutoTimer = null; }
+  }
+  function discardSelectionFor(pid) {
+    var need = discardNeedFor(pid), p = getPlayer(pid);
+    if (!need || !p) { if (ui.discardSelection && ui.discardSelection.pid === pid) clearDiscardSelection(); return null; }
+    if (!ui.discardSelection || ui.discardSelection.pid !== pid) {
+      ui.discardSelection = { pid: pid, cards: emptyHand() };
+    }
+    var sel = ui.discardSelection.cards, changed = false;
+    RESOURCES.forEach(function (r) {
+      var max = Math.min(p.resources[r] || 0, need);
+      if (sel[r] > max) { sel[r] = max; changed = true; }
+      if (sel[r] < 0) { sel[r] = 0; changed = true; }
+    });
+    while (totalCards(sel) > need) {
+      for (var i = RESOURCES.length - 1; i >= 0 && totalCards(sel) > need; i--) {
+        if (sel[RESOURCES[i]] > 0) { sel[RESOURCES[i]]--; changed = true; }
+      }
+    }
+    if (changed && ui.discardAutoTimer) { clearTimeout(ui.discardAutoTimer); ui.discardAutoTimer = null; }
+    return ui.discardSelection;
+  }
+  function adjustDiscardSelection(pid, res, delta) {
+    if (RESOURCES.indexOf(res) === -1 || !canActFor(pid)) return;
+    var sel = discardSelectionFor(pid), p = getPlayer(pid), need = discardNeedFor(pid);
+    if (!sel || !p || !need) return;
+    var next = (sel.cards[res] || 0) + (delta > 0 ? 1 : -1);
+    if (next < 0 || next > (p.resources[res] || 0)) return;
+    if (delta > 0 && totalCards(sel.cards) >= need) return;
+    sel.cards[res] = next;
+    if (ui.discardAutoTimer) { clearTimeout(ui.discardAutoTimer); ui.discardAutoTimer = null; }
+    renderDrawer();
+    if (totalCards(sel.cards) === need) {
+      ui.discardAutoTimer = setTimeout(function () {
+        ui.discardAutoTimer = null;
+        confirmDiscardSelection(pid);
+      }, 800);
+    }
+  }
+  function confirmDiscardSelection(pid) {
+    var sel = discardSelectionFor(pid), need = discardNeedFor(pid);
+    if (!sel || !need) return false;
+    if (totalCards(sel.cards) !== need) {
+      showToast("Select exactly " + need + " card(s) (" + totalCards(sel.cards) + "/" + need + " selected).");
+      return false;
+    }
+    var cards = sanitizeDiscardCards(sel.cards);
+    clearDiscardSelection();
+    return onDiscardCards(pid, cards);
   }
 
   /* Effective hand size for steal decisions. Host/offline hold the full
@@ -3778,7 +3899,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
      where resourceCount is kept in sync). */
   function effectiveCardCount(pl) {
     if (!pl) return 0;
-    if (sync.room && rtc.role === "viewer" && typeof pl.resourceCount === "number") {
+    // Actual in-hand count wherever the hand is known locally (host,
+    // offline, own private hand). Only a viewer's redacted opponents
+    // use the published resourceCount. Never subtract pending discards.
+    if (sync.room && rtc.role === "viewer" && pl.id !== sync.mySlot &&
+        typeof pl.resourceCount === "number") {
       return Math.max(0, pl.resourceCount);
     }
     return totalCards(pl.resources);
@@ -3835,20 +3960,43 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     return true;
   }
   /* Repair a DISCARD phase whose queue can never be satisfied (stale
-     state / needed exceeds the player's actual hand). Host/offline only:
-     viewer hands are redacted, so it cannot judge other players. */
+     state, needed exceeds actual hand, duplicate/zero entries, empty
+     queue). Host/offline clamp authoritatively. A viewer whose own
+     entry is unsatisfiable asks the host to clamp via an empty discard
+     action (host re-validates); once per state seq + needed value. */
+  var discardRepairSentKey = "";
   function repairDiscardPhase() {
     if (!state || state.phase !== "DISCARD") return false;
-    if (sync.room && rtc.role === "viewer") return false;
-    var changed = false, queue = [];
+    if (sync.room && rtc.role === "viewer") {
+      if (!state.discardQueue.length) return false; // host state will advance
+      if (sync.mySlot === null) return false;
+      var need = discardNeedFor(sync.mySlot);
+      if (!need) return false;
+      var me = getPlayer(sync.mySlot);
+      var actual = me ? totalCards(me.resources) : 0;
+      // Only judge once private hand has merged (resourceCount agrees or
+      // hand non-empty); an unmerged redacted hand reads as 0.
+      var merged = sync.privateData && sync.privateData.slot === sync.mySlot;
+      if (merged && need > actual) {
+        var key = sync.room + "|" + sync.lastSeq + "|" + need + "|" + actual;
+        if (discardRepairSentKey !== key) {
+          discardRepairSentKey = key;
+          onDiscardCards(sync.mySlot, emptyHand()); // host clamps queue
+        }
+      }
+      return false;
+    }
+    var changed = false, queue = [], seen = {};
     (state.discardQueue || []).forEach(function (q) {
       var pl = getPlayer(q.playerId);
-      var needed = Math.min(Math.floor(Number(q.needed) || 0),
-        pl ? totalCards(pl.resources) : 0);
+      if (!pl || seen[q.playerId]) { changed = true; return; }
+      seen[q.playerId] = 1;
+      var needed = Math.min(Math.floor(Number(q.needed) || 0), totalCards(pl.resources));
       if (needed !== q.needed) changed = true;
-      if (pl && needed > 0) queue.push({ playerId: q.playerId, needed: needed });
+      if (needed > 0) queue.push({ playerId: q.playerId, needed: needed });
       else if (q.needed > 0) changed = true;
     });
+    if (!queue.length && state.discardQueue.length === 0) changed = true;
     if (!changed) return false;
     state.discardQueue = queue;
     if (!queue.length) {
@@ -4374,8 +4522,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var isTurn = (i === state.turnIndex);
       var isView = (ui.drawerPlayerId === p.id);
       var vp = calcPublicVP(p.id);
-      var cards = canViewHand(p.id) ? totalCards(p.resources)
-        : (typeof p.resourceCount === "number" ? p.resourceCount : totalCards(p.resources));
+      var cards = effectiveCardCount(p); // actual in-hand, incl. cards still to discard
       var discardNeed = 0;
       for (var d = 0; d < state.discardQueue.length; d++) {
         if (state.discardQueue[d].playerId === p.id) discardNeed = state.discardQueue[d].needed;
@@ -4418,7 +4565,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       html += '<div class="ctx-banner robber"><span>🚨 MOVE ROBBER — Tap any highlighted hex to block it</span></div>';
     } else if (state.phase === "DISCARD" && state.discardQueue.length > 0) {
       var names = state.discardQueue.map(function (q) { return playerName(q.playerId) + " (" + q.needed + ")"; }).join(", ");
-      html += '<div class="ctx-banner discard"><span>⚠ Roll 7 Discard: ' + esc(names) + '</span><span>Tap hand below</span></div>';
+      var myDiscard = state.discardQueue.some(function (q) { return canActFor(q.playerId); });
+      html += '<div class="ctx-banner discard"><span>⚠ Roll 7 Discard: ' + esc(names) + '</span>' +
+        (myDiscard ? '<button type="button" id="openDiscardBtn" class="btn-ghost" style="padding:4px 10px; font-size:12px; font-weight:800;">Discard now</button>'
+                   : '<span>Waiting for discards</span>') + '</div>';
     } else if (state.phase === "MAIN" && (ui.buildMode || state.freeRoadsLeft > 0)) {
       var label = state.freeRoadsLeft > 0 ? ("Road Building: tap " + state.freeRoadsLeft + " edge(s)") : ("Tap highlighted spot to place " + ui.buildMode);
       html += '<div class="ctx-banner build"><span>🔨 ' + esc(label) + '</span>';
@@ -4776,7 +4926,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var html = "";
 
     if (!canViewHand(p.id)) {
-      var pubCards = typeof p.resourceCount === "number" ? p.resourceCount : totalCards(p.resources);
+      var pubCards = effectiveCardCount(p);
       var pubDev = typeof p.devCount === "number" ? p.devCount : p.devCards.length;
       body.innerHTML =
         '<div style="text-align:center;padding:18px 8px;">' +
@@ -4795,25 +4945,42 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         '<button type="button" id="clearNoticesBtn" class="btn-ghost" style="margin-top:6px; padding:3px 8px; font-size:11px;">Clear</button></div>';
     }
 
-    // Discard Prompt
+    // Discard Prompt + selection state
+    var discardSel = (discardNeed > 0 && canActFor(p.id)) ? discardSelectionFor(p.id) : null;
+    var discardSelected = discardSel ? totalCards(discardSel.cards) : 0;
     if (discardNeed > 0) {
-      html += '<div class="ctx-banner discard" style="border-radius:10px;">Discard ' + discardNeed + ' more card(s) below.</div>';
+      html += '<div class="ctx-banner discard" style="border-radius:10px;">' +
+        (canActFor(p.id)
+          ? ('Discard exactly ' + discardNeed + ' card(s): use + / − below, then Confirm (' + discardSelected + '/' + discardNeed + ' selected).')
+          : ('Waiting for ' + esc(p.name) + ' to discard ' + discardNeed + ' card(s).')) + '</div>';
     }
 
     // Read-Only Resource Grid (Discard 1 button ONLY during DISCARD phase)
     html += '<div><div class="sec-label">Your Resources (' + totalCards(p.resources) + ' cards · Read-Only)</div><div class="res-grid">';
     for (var i = 0; i < RESOURCES.length; i++) {
       var r = RESOURCES[i], qty = p.resources[r] || 0;
-      html += '<div class="res-card">';
+      var selQty = discardSel ? (discardSel.cards[r] || 0) : 0;
+      html += '<div class="res-card' + (selQty > 0 ? ' discard-selected' : '') + '">';
       html += '<div class="res-icon">' + RES_META[r].icon + '</div>';
       html += '<div class="res-name">' + RES_META[r].name + '</div>';
       html += '<div class="res-qty">' + qty + '</div>';
-      if (canActFor(p.id) && state.phase === "DISCARD" && discardNeed > 0) {
-        html += '<button type="button" class="discard-btn" data-discard="' + r + '"' + (qty <= 0 ? " disabled" : "") + '>−1</button>';
+      if (discardSel) {
+        html += '<div class="discard-counter">' +
+          '<button type="button" data-discard-minus="' + r + '"' + (selQty <= 0 ? " disabled" : "") + '>−</button>' +
+          '<span class="dc-n">' + selQty + '</span>' +
+          '<button type="button" data-discard-plus="' + r + '"' +
+            (selQty >= qty || discardSelected >= discardNeed ? " disabled" : "") + '>+</button></div>';
       }
       html += '</div>';
     }
     html += '</div></div>';
+    if (discardSel) {
+      html += '<button type="button" id="confirmDiscardBtn" class="btn-danger"' +
+        (discardSelected === discardNeed ? '' : ' disabled') + '>Confirm Discard (' +
+        discardSelected + '/' + discardNeed + ')</button>' +
+        '<div style="font-size:11px;color:var(--muted);text-align:center;">Selecting all ' + discardNeed +
+        ' auto-confirms shortly; tap − to adjust.</div>';
+    }
 
     // Turn-Only Open Player Trade & Counter-Offer Handling
     if (state.phase === "MAIN" && lobbyStartedOrOffline()) {
@@ -5139,6 +5306,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
     // Banners
     $("bannerStack").addEventListener("click", function (ev) {
+      if (ev.target.id === "openDiscardBtn") {
+        var dq = state.discardQueue.filter(function (q) { return canActFor(q.playerId); })[0];
+        if (dq) openDrawer(dq.playerId);
+        return;
+      }
       if (ev.target.id === "cancelBuildBtn") { ui.buildMode = null; renderAll(); }
       if (ev.target.id === "cancelTradeBannerBtn") {
         if (state && state.openTrade &&
@@ -5186,8 +5358,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         }
         return;
       }
-      var disc = btn.getAttribute("data-discard");
-      if (disc) { onDiscardOne(ui.drawerPlayerId, disc); return; }
+      var dPlus = btn.getAttribute("data-discard-plus");
+      if (dPlus) { adjustDiscardSelection(ui.drawerPlayerId, dPlus, 1); return; }
+      var dMinus = btn.getAttribute("data-discard-minus");
+      if (dMinus) { adjustDiscardSelection(ui.drawerPlayerId, dMinus, -1); return; }
+      if (btn.id === "confirmDiscardBtn") { confirmDiscardSelection(ui.drawerPlayerId); return; }
       if (btn.id === "openTradeBtn") { openTradeSheet("create"); return; }
       if (btn.id === "cancelMyTradeBtn") {
         if (state.openTrade && gateActor(state.openTrade.fromId, { type: "cancelTrade" }) === "local") {
