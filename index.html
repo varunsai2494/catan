@@ -1587,6 +1587,25 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 @keyframes towardCamL73{0%{opacity:0;transform:translate(min(17vw,72px),-4vh) scale(.05);filter:brightness(.7)}10%{opacity:1}30%{transform:translate(min(14.5vw,60px),-3.1vh) scale(.14);filter:brightness(.8)}55%{transform:translate(min(9.5vw,40px),-1.7vh) scale(.37);filter:brightness(.92)}72%{transform:translate(min(4.5vw,18px),-.7vh) scale(.70);filter:brightness(1.02)}82%{transform:translate(2px,0) scale(1.18);filter:brightness(1.18)}90%{transform:translate(-14px,-6px) scale(1.02);filter:brightness(1.05)}100%{opacity:1;transform:translate(0,0) scale(1);filter:brightness(1)}}
 @keyframes towardCamR73{0%{opacity:0;transform:translate(calc(-1*min(17vw,72px)),-4vh) scale(.05);filter:brightness(.7)}10%{opacity:1}30%{transform:translate(calc(-1*min(14.5vw,60px)),-3.1vh) scale(.14);filter:brightness(.8)}55%{transform:translate(calc(-1*min(9.5vw,40px)),-1.7vh) scale(.37);filter:brightness(.92)}72%{transform:translate(calc(-1*min(4.5vw,18px)),-.7vh) scale(.70);filter:brightness(1.02)}82%{transform:translate(-2px,0) scale(1.18);filter:brightness(1.18)}90%{transform:translate(14px,-6px) scale(1.02);filter:brightness(1.05)}100%{opacity:1;transform:translate(0,0) scale(1);filter:brightness(1)}}
 @media (prefers-reduced-motion:reduce){#dicePop.show .dice-stage,#dicePop.show .dice-big,#dicePop.show .dice-domain{animation:none!important}}
+
+/* v74 FIXED WORLD PATHS, MOVING FRAME — each comet's line of movement
+   is constant in world space: a straight lane (x = -0.72 red / +0.72
+   blue, y = 0) travelled at constant velocity along +z toward the
+   collision plane. The dice are NOT keyframed across the screen.
+   Instead the CAMERA frame changes: it starts oblique (azimuth 24deg,
+   elevated, wide focal), then orbits + dollies + zooms to front-on,
+   perpendicular to the collision point, at the clash, with a slight
+   continuing orbit as the purple dice settle. Screen position/scale
+   come from projecting the fixed world paths through that moving
+   camera (JS below); fixed world stars give parallax. */
+#dicePop.show .dice-stage,#dicePop.landed .dice-stage{animation:none}
+#dicePop.show .dice-domain{display:none}
+#dicePop .dice-big-pair{position:relative;height:var(--die,180px)}
+#dicePop .dice-big{position:absolute;left:50%;top:50%;margin:calc(var(--die,180px)/-2);opacity:1;animation:none!important;will-change:transform}
+@media (prefers-reduced-motion:reduce){
+  #dicePop .dice-big-pair{display:flex;height:auto}
+  #dicePop .dice-big{position:relative;left:auto;top:auto;margin:0;transform:none!important}
+}
 </style>
 </head>
 <body>
@@ -1742,7 +1761,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v73"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v74"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -2342,6 +2361,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     dicePopQueue = []; dicePopShowing = false; dicePopClearTimers(); stopDiceComets();
     var el = $("dicePop");
     if (el) el.classList.remove("show", "leaving", "rolling", "landed", "settling", "charging", "orbiting", "frozen", "hollow");
+    clearDiceWorldTransforms();
     dicePopSeenKey = diceRollKey();
   }
   function noteDiceRoll() {
@@ -2437,6 +2457,65 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     t=t*t*(3-2*t);
     return cometLerp(side===0?COMET_RED:COMET_BLUE,COMET_PURPLE,t);
   }
+  /* v74 world model: fixed straight lanes, moving camera frame.
+     World: collision at origin; red lane x=-0.72, blue x=+0.72, y=0;
+     z travels -30 -> 0 at CONSTANT velocity until the clash (2130ms),
+     then a short recoil back along the same line and rest. Nothing
+     about the path bends or eases. All apparent motion beyond that
+     constant advance comes from the camera: azimuth 24deg -> 0deg
+     (orbit to perpendicular), elevation 14deg -> 3deg, radius
+     24 -> 10 (dolly), focal x0.5 -> x1 (zoom), target sliding from
+     mid-path to the collision point; after the clash a slight
+     continuing orbit to -6deg as it settles. */
+  var cometStars=[];
+  function cometSmooth(t){t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);}
+  function cometWorldZ(elapsed){
+    if(elapsed<=2130)return -30+30*(elapsed/2130); /* constant velocity */
+    var rt=Math.max(0,Math.min(1,(elapsed-2130)/700));
+    return -1.6*Math.sin(rt*Math.PI); /* recoil along the same line */
+  }
+  function cometCamera(elapsed){
+    var az,el,r,tz,fz;
+    if(elapsed<=2130){var u=cometSmooth(elapsed/2130);
+      az=(24-24*u)*Math.PI/180; el=(14-11*u)*Math.PI/180;
+      r=24-14*u; tz=-14+14*u; fz=0.5+0.5*u;
+    }else{var v=cometSmooth((elapsed-2130)/700);
+      az=(-6*v)*Math.PI/180; el=(3+2*v)*Math.PI/180;
+      r=10+1.5*v; tz=0; fz=1;
+    }
+    var tgt=[0,0,tz];
+    var pos=[tgt[0]+r*Math.cos(el)*Math.sin(az),
+             tgt[1]+r*Math.sin(el),
+             tgt[2]+r*Math.cos(el)*Math.cos(az)];
+    var f=[tgt[0]-pos[0],tgt[1]-pos[1],tgt[2]-pos[2]];
+    var fl=Math.hypot(f[0],f[1],f[2])||1; f=[f[0]/fl,f[1]/fl,f[2]/fl];
+    var right=[-f[2],0,f[0]]; /* cross(forward, worldUp) */
+    var rl=Math.hypot(right[0],right[1],right[2])||1;
+    right=[right[0]/rl,right[1]/rl,right[2]/rl];
+    var up=[right[1]*f[2]-right[2]*f[1],
+            right[2]*f[0]-right[0]*f[2],
+            right[0]*f[1]-right[1]*f[0]]; /* cross(right, forward) */
+    /* focalEnd: lane separation = die width + gap at depth 11 */
+    var diePx=Math.min(180,window.innerWidth*0.42);
+    var focalEnd=(diePx/2+7)*11/0.72;
+    return {pos:pos,f:f,right:right,up:up,focal:focalEnd*fz,focalEnd:focalEnd};
+  }
+  function cometProject(cam,pt){
+    var rel=[pt[0]-cam.pos[0],pt[1]-cam.pos[1],pt[2]-cam.pos[2]];
+    var depth=rel[0]*cam.f[0]+rel[1]*cam.f[1]+rel[2]*cam.f[2];
+    if(depth<0.5)depth=0.5;
+    return {
+      x:cam.focal*(rel[0]*cam.right[0]+rel[1]*cam.right[1]+rel[2]*cam.right[2])/depth,
+      y:-cam.focal*(rel[0]*cam.up[0]+rel[1]*cam.up[1]+rel[2]*cam.up[2])/depth,
+      scale:(cam.focal/cam.focalEnd)*(11/depth),
+      depth:depth
+    };
+  }
+  function clearDiceWorldTransforms(){
+    ["diceBig1","diceBig2"].forEach(function(id){
+      var n=$(id); if(n){n.style.transform="";n.style.opacity="";n.style.filter="";}
+    });
+  }
   function cometResize(){
     if(!cometCanvas)return;
     var r=cometCanvas.getBoundingClientRect(), dpr=Math.min(2,window.devicePixelRatio||1);
@@ -2456,7 +2535,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     cometCtx=cometCanvas.getContext("2d"); if(!cometCtx)return;
     if(!cometPool.length){for(var i=0;i<900;i++)cometPool.push({active:false,x:0,y:0,vx:0,vy:0,age:0,life:1,size:2,side:0,kind:0});}
     cometPool.forEach(function(pt){pt.active=false;});
-    cometWaves=[]; cometHeads=[{x:null,y:null,vx:0,vy:0,hist:[],acc:0},{x:null,y:null,vx:0,vy:0,hist:[],acc:0}];
+    cometWaves=[]; cometHeads=[{x:null,y:null,vx:0,vy:0,hist:[],acc:0,tailUx:0,tailUy:0},{x:null,y:null,vx:0,vy:0,hist:[],acc:0,tailUx:0,tailUy:0}];
+    /* fixed world stars: they never move; parallax is purely the
+       camera frame changing around them */
+    cometStars=[];
+    for(var si=0;si<170;si++)cometStars.push({
+      x:(Math.random()*2-1)*20,y:(Math.random()*2-1)*11,
+      z:-34+Math.random()*38,r:0.6+Math.random()*1.7,
+      a:0.25+Math.random()*0.65});
     cometResize();
     cometRunning=true; cometStart=performance.now(); cometLast=cometStart;
     if(cometRaf)cancelAnimationFrame(cometRaf);
@@ -2490,6 +2576,36 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     ctx.globalCompositeOperation="lighter";
     var crect=cometCanvas.getBoundingClientRect();
     var ids=["diceBig1","diceBig2"];
+    /* v74: place dice by projecting their fixed world lanes through
+       the moving camera; draw fixed world stars for parallax */
+    var elapsed0=now-cometStart;
+    var cam=cometCamera(elapsed0);
+    var wz=cometWorldZ(elapsed0);
+    var pairEl=document.querySelector(".dice-big-pair");
+    var pairRect=pairEl?pairEl.getBoundingClientRect():crect;
+    var pairCx=pairRect.left-crect.left+pairRect.width/2;
+    var pairCy=pairRect.top-crect.top+pairRect.height/2;
+    for(var sti=0;sti<cometStars.length;sti++){
+      var st=cometStars[sti];
+      var sp=cometProject(cam,[st.x,st.y,st.z]);
+      var sx=cometW/2+sp.x, sy=cometH*0.45+sp.y;
+      if(sx<-8||sx>cometW+8||sy<-8||sy>cometH+8)continue;
+      ctx.fillStyle="rgba(226,232,255,"+(st.a*Math.min(1,sp.scale*2.2)).toFixed(3)+")";
+      ctx.beginPath();ctx.arc(sx,sy,Math.max(0.4,st.r*sp.scale*1.6),0,Math.PI*2);ctx.fill();
+    }
+    for(var dside=0;dside<2;dside++){
+      var dnode=$(ids[dside]); if(!dnode)continue;
+      var laneX=dside===0?-0.72:0.72;
+      var pr=cometProject(cam,[laneX,0,wz]);
+      var behind=cometProject(cam,[laneX,0,wz-3]);
+      var tdx=behind.x-pr.x, tdy=behind.y-pr.y, tdl=Math.hypot(tdx,tdy)||1;
+      cometHeads[dside].tailUx=tdx/tdl; cometHeads[dside].tailUy=tdy/tdl;
+      var wantX=cometW/2+pr.x, wantY=cometH*0.45+pr.y;
+      dnode.style.transform="translate("+(wantX-pairCx).toFixed(1)+"px,"+
+        (wantY-pairCy).toFixed(1)+"px) scale("+pr.scale.toFixed(3)+")";
+      dnode.style.opacity=elapsed0<140?(0.25+0.75*elapsed0/140).toFixed(3):"1";
+      dnode.style.filter="brightness("+Math.min(1.18,0.72+pr.scale*0.42).toFixed(3)+")";
+    }
     for(var side=0;side<2;side++){
       var node=$(ids[side]); if(!node)continue;
       var r=node.getBoundingClientRect();
@@ -2520,10 +2636,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var emitting=elapsed<2600;
       if(emitting){
         head.acc+=dt*(85+Math.min(260,speed*0.34)+radius*1.05);
-        /* v73: trail streams BACK INTO DEPTH toward the vanishing
-           point (screen centre), opposite the toward-camera flight */
-        var vpx=cometW/2-hx, vpy=cometH*0.45-hy, vpl=Math.hypot(vpx,vpy)||1;
-        var ux=vpx/vpl, uy=vpy/vpl;
+        /* trail streams back along the die's fixed world line,
+           projected through the current camera frame */
+        var ux=head.tailUx||0, uy=head.tailUy||0;
+        if(!ux&&!uy){var vpx=cometW/2-hx,vpy=cometH*0.45-hy,vpl=Math.hypot(vpx,vpy)||1;ux=vpx/vpl;uy=vpy/vpl;}
         while(head.acc>=1){
           head.acc-=1;
           var perp=(Math.random()*2-1)*radius*0.55;
@@ -2624,6 +2740,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       $("diceBig2").innerHTML = cubeDieHtml(b, "blue");
     }
     if (reduced) {
+      clearDiceWorldTransforms();
       setFaces(item.d1, item.d2);
       $("diceTotal").textContent = item.total;
       el.classList.remove("rolling"); el.classList.add("landed");
@@ -2659,6 +2776,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       el.classList.remove("rolling");
       setTimeout(function () {
         el.classList.remove("show", "leaving", "landed", "settling", "charging", "orbiting", "frozen", "hollow");
+        clearDiceWorldTransforms();
         dicePopShowing = false;
         renderTopDice(null, null, false, true); // settled into top dice, pop
         showNextDicePop();
