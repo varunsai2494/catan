@@ -828,7 +828,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 @keyframes eventRing { 0%,100% { stroke-opacity: 0.95; } 50% { stroke-opacity: 0.35; } }
 .ctx-banner.viewer-bar { padding: 4px 10px; font-size: 11px; }
 
-/* Player-to-player transition v60 Convergence/Divergence/Hollow
+/* Player-to-player transition v68 Divergence/Hollow
    + diagonal wipe panels in
    outgoing -> incoming colours, iris reveal, 3D flip card with
    spring overshoot, letter-by-letter name, 60-piece split-axis
@@ -928,9 +928,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 }
 .turn-pop-ring.r2 { border-color: rgba(168,85,247,0.9); border-width: 2px; }
 .turn-pop-ring.r3 { border-color: rgba(255,255,255,0.75); border-width: 1.5px; }
-#turnPop.show .turn-pop-ring { animation: turnRing 1.05s cubic-bezier(0.17, 0.84, 0.44, 1) 1.18s both; }
-#turnPop.show .turn-pop-ring.r2 { animation-delay: 1.32s; }
-#turnPop.show .turn-pop-ring.r3 { animation-delay: 1.46s; }
+#turnPop.show .turn-pop-ring { animation: turnRing 1.05s cubic-bezier(0.17, 0.84, 0.44, 1) .78s both; }
+#turnPop.show .turn-pop-ring.r2 { animation-delay: .92s; }
+#turnPop.show .turn-pop-ring.r3 { animation-delay: 1.06s; }
 @keyframes turnRing {
   0% { transform: scale(0.4); opacity: 0.9; }
   70% { opacity: 0.35; }
@@ -956,8 +956,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   background: linear-gradient(100deg, transparent, rgba(255,255,255,0.36), transparent);
   transform: skewX(-18deg); pointer-events: none;
 }
-#turnPop.show .turn-pop-card { animation: turnFlipIn 0.85s cubic-bezier(0.22, 1.28, 0.36, 1) 1.28s both; }
-#turnPop.show .turn-pop-card::after { animation: turnShine 0.9s ease-out 1.65s both; }
+#turnPop.show .turn-pop-card { animation: turnFlipIn 0.85s cubic-bezier(0.22, 1.28, 0.36, 1) .88s both; }
+#turnPop.show .turn-pop-card::after { animation: turnShine 0.9s ease-out 1.25s both; }
 #turnPop.leaving .turn-pop-card { animation: turnFlipOut 0.26s ease-in both; }
 @keyframes turnFlipIn {
   0% { transform: rotateY(-92deg) scale(0.58) translateY(52px); opacity: 0; }
@@ -995,7 +995,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   font-size: 35px; font-weight: 900; letter-spacing: 0.02em;
   text-shadow: 0 2px 5px rgba(0,0,0,0.35);
 }
-#turnPop.show .turn-pop-avatar { animation: turnAvatarPop 0.65s cubic-bezier(0.18, 1.6, 0.32, 1) 1.42s both; }
+#turnPop.show .turn-pop-avatar { animation: turnAvatarPop 0.65s cubic-bezier(0.18, 1.6, 0.32, 1) 1.02s both; }
 @keyframes turnAvatarPop {
   0% { transform: scale(0.3) rotate(-14deg); opacity: 0; }
   60% { transform: scale(1.16) rotate(4deg); opacity: 1; }
@@ -1010,7 +1010,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .turn-pop-name .tp-letter { display: inline-block; will-change: transform, opacity; }
 .turn-pop-name .tp-space { width: 0.30em; }
 #turnPop.show .turn-pop-name .tp-letter {
-  animation: turnLetter 0.55s cubic-bezier(0.18, 1.55, 0.32, 1) calc(1.54s + var(--i) * 42ms) both;
+  animation: turnLetter 0.55s cubic-bezier(0.18, 1.55, 0.32, 1) calc(1.14s + var(--i) * 42ms) both;
 }
 @keyframes turnLetter {
   0% { transform: translateY(26px) rotateX(-88deg) scale(0.6); opacity: 0; }
@@ -1029,11 +1029,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 #turnPop.show .turn-pop-meta,
 #turnPop.show .turn-pop-sub,
 #turnPop.show .turn-pop-hint { animation: turnTextRise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
-#turnPop.show .turn-pop-from { animation-delay: 1.42s; }
-#turnPop.show .turn-pop-kicker { animation-delay: 1.48s; }
-#turnPop.show .turn-pop-meta { animation-delay: 1.74s; }
-#turnPop.show .turn-pop-sub { animation-delay: 1.82s; }
-#turnPop.show .turn-pop-hint { animation-delay: 1.94s; }
+#turnPop.show .turn-pop-from { animation-delay: 1.02s; }
+#turnPop.show .turn-pop-kicker { animation-delay: 1.08s; }
+#turnPop.show .turn-pop-meta { animation-delay: 1.34s; }
+#turnPop.show .turn-pop-sub { animation-delay: 1.42s; }
+#turnPop.show .turn-pop-hint { animation-delay: 1.54s; }
 @keyframes turnTextRise {
   from { transform: translateY(16px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
@@ -1046,12 +1046,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   display: flex; align-items: center; justify-content: center; cursor: pointer;
 }
 
-/* Convergence / Divergence / Hollow (v60, JJK-inspired):
-   outgoing player energy DIVERGES (red shards split outward),
-   incoming player energy CONVERGES (blue streams pull inward),
-   the two merge into a purple HOLLOW sphere, and the incoming
-   player's card/name emerges from it. Fixed energy colours;
-   player identity colours stay on card/avatar/from-chip. */
+/* Divergence / Hollow (v68): outgoing player energy DIVERGES
+   (red shards split outward), then collapses into a purple
+   HOLLOW sphere and the incoming player's card/name emerges
+   from it. Player identity colours stay on card/avatar. */
 .cdh { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
 .cdh-label {
   position:absolute; left:50%; top:9%; transform:translate(-50%,0);
@@ -1059,11 +1057,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   text-indent:0.42em; text-transform:uppercase; opacity:0; white-space:nowrap;
 }
 .cdh-label.div { color:#ff5c7a; text-shadow:0 0 18px rgba(255,45,85,.95),0 0 42px rgba(255,45,85,.6); }
-.cdh-label.conv { color:#7db4ff; text-shadow:0 0 18px rgba(59,130,246,.95),0 0 42px rgba(59,130,246,.6); }
 .cdh-label.hollow { color:#e9d5ff; text-shadow:0 0 20px rgba(168,85,247,1),0 0 52px rgba(168,85,247,.75); }
 #turnPop.show .cdh-label.div { animation:cdhLabel .85s ease-out .05s both; }
-#turnPop.show .cdh-label.conv { animation:cdhLabel .85s ease-out .55s both; }
-#turnPop.show .cdh-label.hollow { animation:cdhLabelHollow 1s ease-out 1.05s both; }
+#turnPop.show #turnPop.show .cdh-label.hollow { animation:cdhLabelHollow 1s ease-out .62s both; }
 @keyframes cdhLabel {
   0% { opacity:0; transform:translate(-50%,14px) scale(.82); letter-spacing:.18em; }
   30% { opacity:1; transform:translate(-50%,0) scale(1.04); }
@@ -1076,8 +1072,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   70% { opacity:1; transform:translate(-50%,0) scale(1); }
   100% { opacity:0; transform:translate(-50%,-14px) scale(.98); }
 }
-/* Energy cores: red (outgoing) left, blue (incoming) right, both
-   drawn to centre where they merge. */
+/* Energy core: red (outgoing), drawn to centre into Hollow. */
 .cdh-core {
   position:absolute; left:50%; top:42%; width:74px; height:74px;
   margin:-37px 0 0 -37px; border-radius:50%; opacity:0; will-change:transform,opacity;
@@ -1086,12 +1081,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   background:radial-gradient(circle,#fff 0,#ffb3c1 22%,#ff2d55 55%,rgba(255,45,85,.25) 78%,transparent 100%);
   box-shadow:0 0 44px rgba(255,45,85,.95),0 0 110px rgba(255,45,85,.55);
 }
-.cdh-core.blue {
-  background:radial-gradient(circle,#fff 0,#bfdbfe 22%,#2563eb 55%,rgba(37,99,235,.25) 78%,transparent 100%);
-  box-shadow:0 0 44px rgba(59,130,246,.95),0 0 110px rgba(59,130,246,.55);
-}
-#turnPop.show .cdh-core.red { animation:cdhRedCore 1.25s cubic-bezier(.22,1,.36,1) both; }
-#turnPop.show .cdh-core.blue { animation:cdhBlueCore 1.25s cubic-bezier(.22,1,.36,1) .18s both; }
+#turnPop.show .cdh-core.red { animation:cdhRedCore .85s cubic-bezier(.22,1,.36,1) both; }
 @keyframes cdhRedCore {
   0% { opacity:0; transform:translate(-46vw,0) scale(.4); }
   28% { opacity:1; transform:translate(-19vw,0) scale(1.15); }
@@ -1099,35 +1089,21 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   88% { opacity:1; transform:translate(-2vw,0) scale(.55); }
   100% { opacity:0; transform:translate(0,0) scale(.2); }
 }
-@keyframes cdhBlueCore {
-  0% { opacity:0; transform:translate(46vw,0) scale(.4); }
-  28% { opacity:1; transform:translate(19vw,0) scale(1.15); }
-  55% { opacity:1; transform:translate(19vw,0) scale(.92); }
-  88% { opacity:1; transform:translate(2vw,0) scale(.55); }
-  100% { opacity:0; transform:translate(0,0) scale(.2); }
-}
-/* Shards: red diverge outward from the red core, blue converge
-   inward onto the blue core. --a = direction, --d = distance. */
+/* Shards: red diverge outward from the red core.
+   --a = direction, --d = distance. */
 .cdh-shard {
   position:absolute; left:50%; top:42%; width:9px; height:26px;
   margin:-13px 0 0 -4px; border-radius:999px; opacity:0; will-change:transform,opacity;
 }
 .cdh-shard.red { background:linear-gradient(180deg,#fff,#ff2d55); box-shadow:0 0 16px rgba(255,45,85,.95); }
-.cdh-shard.blue { background:linear-gradient(180deg,#fff,#2563eb); box-shadow:0 0 16px rgba(59,130,246,.95); }
 #turnPop.show .cdh-shard.red { animation:cdhDiverge .8s cubic-bezier(.17,.84,.44,1) calc(.18s + var(--i)*45ms) both; }
-#turnPop.show .cdh-shard.blue { animation:cdhConverge .8s cubic-bezier(.55,0,.85,.36) calc(.55s + var(--i)*45ms) both; }
-@keyframes cdhDiverge {
+#turnPop.show @keyframes cdhDiverge {
   0% { opacity:0; transform:translate(-19vw,0) rotate(var(--a)) translateY(0) scale(.5); }
   18% { opacity:1; }
   100% { opacity:0; transform:translate(-19vw,0) rotate(var(--a)) translateY(calc(var(--d) * -1)) scale(1.15); }
 }
-@keyframes cdhConverge {
-  0% { opacity:0; transform:translate(19vw,0) rotate(var(--a)) translateY(calc(var(--d) * -1)) scale(1.15); }
-  22% { opacity:1; }
-  100% { opacity:0; transform:translate(19vw,0) rotate(var(--a)) translateY(0) scale(.45); }
-}
-/* Hollow sphere: purple merge point, expands then implodes as
-   the card emerges from it. */
+/* Hollow sphere: purple collapse point, expands then implodes
+   as the card emerges from it. */
 .cdh-sphere {
   position:absolute; left:50%; top:42%; width:120px; height:120px;
   margin:-60px 0 0 -60px; border-radius:50%; opacity:0; will-change:transform,opacity;
@@ -1139,7 +1115,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   border:2px solid rgba(216,180,254,.8);
   box-shadow:0 0 34px rgba(168,85,247,.8),inset 0 0 34px rgba(168,85,247,.5);
 }
-#turnPop.show .cdh-sphere { animation:cdhHollow 1.05s cubic-bezier(.22,1,.36,1) 1.02s both; }
+#turnPop.show .cdh-sphere { animation:cdhHollow 1.05s cubic-bezier(.22,1,.36,1) .60s both; }
 @keyframes cdhHollow {
   0% { opacity:0; transform:scale(.15) rotate(0deg); }
   38% { opacity:1; transform:scale(1.55) rotate(24deg); }
@@ -1496,6 +1472,59 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 #dicePop.frozen .dice-big:nth-child(2):before,#dicePop.landed .dice-big:nth-child(2):before,#dicePop.frozen .dice-big:nth-child(2):after,#dicePop.landed .dice-big:nth-child(2):after{filter:blur(3px) hue-rotate(54deg) saturate(1.25) drop-shadow(0 0 22px rgba(168,85,247,.95))}
 #dicePop.frozen .cube-scene,#dicePop.landed .cube-scene{color:rgba(168,85,247,.8)}
 @media (prefers-reduced-motion:reduce){.dice-big:before,.dice-big:after,.cube-scene:before{display:none!important}}
+
+/* v69 POV: zoomed-out -> zoomed-in. Distant tiny red/blue dice comets,
+   camera pushes in following them, clash, purple dice roll out. */
+#dicePop.show .dice-stage{animation:povCamera 3.05s cubic-bezier(.45,.02,.22,1) both}
+@keyframes povCamera{0%{transform:scale(.55) translateY(4vh)}38%{transform:scale(.72) translateY(2vh)}62%{transform:scale(.92)}79%{transform:scale(1.07)}90%{transform:scale(1.02)}100%{transform:scale(1)}}
+#dicePop.landed .dice-stage{animation:fluidSway 1.15s cubic-bezier(.3,.6,.3,1) both}
+#dicePop.settling .dice-stage{animation:fluidSettle .78s cubic-bezier(.45,.05,.3,1) both}
+/* starfield/domain rushes past as camera zooms */
+#dicePop.show .dice-domain{animation:povDomain 3.05s cubic-bezier(.45,.02,.22,1) both;background:radial-gradient(circle,rgba(255,255,255,.9) 0 1px,transparent 2px),radial-gradient(circle,rgba(216,180,254,.8) 0 1px,transparent 2px),repeating-conic-gradient(from 0deg,rgba(192,132,252,.20) 0 2deg,transparent 2deg 12deg);background-size:90px 90px,140px 140px,auto;-webkit-mask:radial-gradient(circle,#000 0 72%,transparent 78%);mask:radial-gradient(circle,#000 0 72%,transparent 78%)}
+@keyframes povDomain{0%{opacity:0;transform:translate(-50%,-50%) scale(.35) rotate(0)}20%{opacity:.85}62%{opacity:.7;transform:translate(-50%,-50%) scale(1.05) rotate(70deg)}82%{opacity:.45}100%{opacity:0;transform:translate(-50%,-50%) scale(1.9) rotate(125deg)}}
+/* comets start distant + tiny, visible from frame one, grow with zoom */
+#dicePop.show .dice-big:first-child{animation:povDiceL 3.05s cubic-bezier(.45,.02,.22,1) both}
+#dicePop.show .dice-big:nth-child(2){animation:povDiceR 3.05s cubic-bezier(.45,.02,.22,1) both}
+@keyframes povDiceL{0%{opacity:1;transform:translate(-42vw,-7vh) scale(.045)}18%{opacity:1;transform:translate(-38vw,-5.5vh) scale(.1)}38%{transform:translate(-28vw,-3vh) scale(.3)}58%{transform:translate(-16vw,-1.2vh) scale(.62)}72%{transform:translate(-5vw,0) scale(.9)}79%{transform:translate(12px,0) scale(1.02)}87%{transform:translate(-34px,-14px) scale(.98)}94%{transform:translate(-8px,3px) scale(1)}100%{opacity:1;transform:translate(0,0) scale(1)}}
+@keyframes povDiceR{0%{opacity:1;transform:translate(42vw,7vh) scale(.045)}18%{opacity:1;transform:translate(38vw,5.5vh) scale(.1)}38%{transform:translate(28vw,3vh) scale(.3)}58%{transform:translate(16vw,1.2vh) scale(.62)}72%{transform:translate(5vw,0) scale(.9)}79%{transform:translate(-12px,0) scale(1.02)}87%{transform:translate(34px,-14px) scale(.98)}94%{transform:translate(8px,3px) scale(1)}100%{opacity:1;transform:translate(0,0) scale(1)}}
+/* slow rotation in flight, then purple dice ROLL out of the clash
+   (full extra tumble, continuous, settling front-face = result) */
+#dicePop.show .dice-big:first-child .cube{animation:povCubeRed 3.05s cubic-bezier(.4,.02,.25,1) both}
+#dicePop.show .dice-big:nth-child(2) .cube{animation:povCubeBlue 3.05s cubic-bezier(.4,.02,.25,1) both}
+@keyframes povCubeRed{0%{transform:rotateX(38deg) rotateY(-165deg) rotateZ(-10deg)}38%{transform:rotateX(22deg) rotateY(-118deg) rotateZ(-6deg)}62%{transform:rotateX(4deg) rotateY(-72deg) rotateZ(-3deg)}79%{transform:rotateX(-12deg) rotateY(-40deg) rotateZ(-1deg)}89%{transform:rotateX(165deg) rotateY(150deg) rotateZ(9deg)}100%{transform:rotateX(342deg) rotateY(334deg) rotateZ(0)}}
+@keyframes povCubeBlue{0%{transform:rotateX(-34deg) rotateY(165deg) rotateZ(10deg)}38%{transform:rotateX(-20deg) rotateY(118deg) rotateZ(6deg)}62%{transform:rotateX(-2deg) rotateY(72deg) rotateZ(3deg)}79%{transform:rotateX(-13deg) rotateY(40deg) rotateZ(1deg)}89%{transform:rotateX(-195deg) rotateY(-150deg) rotateZ(-9deg)}100%{transform:rotateX(-378deg) rotateY(-334deg) rotateZ(0)}}
+@media (prefers-reduced-motion:reduce){#dicePop.show .dice-stage,#dicePop.show .dice-domain,#dicePop.show .dice-big,#dicePop.show .dice-big .cube{animation:none!important}}
+
+/* distant comets: tails long relative to tiny heads, shorten as zoom lands */
+#dicePop.show .dice-big:first-child:before{animation:povTailL 3.05s cubic-bezier(.45,.02,.22,1) both}
+#dicePop.show .dice-big:nth-child(2):before{animation:povTailR 3.05s cubic-bezier(.45,.02,.22,1) both}
+@keyframes povTailL{0%{opacity:.95;transform:translateY(-50%) rotate(6deg) scaleX(3.2) scaleY(1.6)}18%{opacity:1;transform:translateY(-50%) rotate(5deg) scaleX(2.4) scaleY(1.3)}38%{transform:translateY(-50%) rotate(3.5deg) scaleX(1.35) scaleY(1)}58%{transform:translateY(-50%) rotate(2deg) scaleX(1.18) scaleY(1)}72%{opacity:.95;transform:translateY(-50%) rotate(1deg) scaleX(1.05) scaleY(.95)}79%{opacity:.8;transform:translateY(-50%) scaleX(.55) scaleY(.8)}90%{opacity:.35;transform:translateY(-50%) scaleX(.28) scaleY(.6)}100%{opacity:0;transform:translateY(-50%) scaleX(.12) scaleY(.45)}}
+@keyframes povTailR{0%{opacity:.95;transform:translateY(-50%) rotate(-6deg) scaleX(3.2) scaleY(1.6)}18%{opacity:1;transform:translateY(-50%) rotate(-5deg) scaleX(2.4) scaleY(1.3)}38%{transform:translateY(-50%) rotate(-3.5deg) scaleX(1.35) scaleY(1)}58%{transform:translateY(-50%) rotate(-2deg) scaleX(1.18) scaleY(1)}72%{opacity:.95;transform:translateY(-50%) rotate(-1deg) scaleX(1.05) scaleY(.95)}79%{opacity:.8;transform:translateY(-50%) scaleX(.55) scaleY(.8)}90%{opacity:.35;transform:translateY(-50%) scaleX(.28) scaleY(.6)}100%{opacity:0;transform:translateY(-50%) scaleX(.12) scaleY(.45)}}
+
+/* v70 SLOW ROTATION, READABLE FACES — dice rotate slowly the whole way
+   in and through the clash (no fast post-clash tumble), and every
+   visible side shows clear pips + numeral: darker saturated faces,
+   bigger outlined pips, no coma blur washing over the cube. */
+#dicePop.show .dice-big:first-child .cube{animation:slowCubeRed70 3.05s cubic-bezier(.42,.04,.3,1) both}
+#dicePop.show .dice-big:nth-child(2) .cube{animation:slowCubeBlue70 3.05s cubic-bezier(.42,.04,.3,1) both}
+/* ~70deg of yaw + ~14deg pitch across the full 3.05s, still turning
+   slowly as they collide (79%) and easing to the readable final face */
+@keyframes slowCubeRed70{0%{transform:rotateX(-30deg) rotateY(-96deg) rotateZ(-4deg)}38%{transform:rotateX(-26deg) rotateY(-72deg) rotateZ(-3deg)}62%{transform:rotateX(-22deg) rotateY(-52deg) rotateZ(-2deg)}79%{transform:rotateX(-20deg) rotateY(-40deg) rotateZ(-1deg)}90%{transform:rotateX(-19deg) rotateY(-32deg) rotateZ(0)}100%{transform:rotateX(-18deg) rotateY(-26deg) rotateZ(0)}}
+@keyframes slowCubeBlue70{0%{transform:rotateX(-30deg) rotateY(96deg) rotateZ(4deg)}38%{transform:rotateX(-26deg) rotateY(72deg) rotateZ(3deg)}62%{transform:rotateX(-22deg) rotateY(52deg) rotateZ(2deg)}79%{transform:rotateX(-20deg) rotateY(40deg) rotateZ(1deg)}90%{transform:rotateX(-19deg) rotateY(32deg) rotateZ(0)}100%{transform:rotateX(-18deg) rotateY(26deg) rotateZ(0)}}
+/* no blur/plasma over the cube: coma glow gone, tails stay behind */
+.cube-scene:before{display:none!important}
+.dice-big:before{filter:blur(2px) drop-shadow(0 0 14px currentColor)}
+.dice-big:after{filter:none;opacity:.55}
+/* darker saturated faces so white pips read on every visible side */
+.dice-big:first-child .cube-face{background:linear-gradient(145deg,#f43f5e 0,#be123c 46%,#881337 100%)!important}
+.dice-big:nth-child(2) .cube-face{background:linear-gradient(145deg,#3b82f6 0,#1d4ed8 46%,#172554 100%)!important}
+.cube-face{padding:11%;border:3px solid rgba(15,10,25,.85);box-shadow:inset 0 0 0 2px rgba(255,255,255,.28),inset -14px -16px 26px rgba(0,0,0,.38),inset 10px 12px 20px rgba(255,255,255,.20)}
+.cube-face:after{background:linear-gradient(145deg,#a855f7 0,#7c3aed 52%,#4c1d95 100%)}
+/* bigger pips, hard dark outline, no glow blur */
+.cube-pip{width:90%;background:radial-gradient(circle at 38% 32%,#fff 0,#fff 58%,#e2e8f0 100%);box-shadow:0 0 0 3px rgba(15,10,25,.9),0 3px 6px rgba(0,0,0,.55)}
+/* numeral badge on every face, above purple overlay */
+.cube-num{position:absolute;right:5%;bottom:3.5%;z-index:2;min-width:1.35em;height:1.35em;line-height:1.35em;text-align:center;font-size:calc(var(--die)*.13);font-weight:950;color:#fff;background:rgba(15,10,25,.88);border:2px solid rgba(255,255,255,.9);border-radius:999px;pointer-events:none}
+@media (prefers-reduced-motion:reduce){#dicePop.show .dice-big .cube{animation:none!important}}
 </style>
 </head>
 <body>
@@ -1510,7 +1539,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   <div class="turn-wipe" aria-hidden="true"><span style="--i:0"></span><span style="--i:1"></span><span style="--i:2"></span><span style="--i:3"></span><span style="--i:4"></span></div>
   <div class="turn-iris" aria-hidden="true"></div>
   <div class="turn-beam" aria-hidden="true"></div>
-  <div class="cdh" aria-hidden="true"><div class="cdh-label div">Divergence</div><div class="cdh-label conv">Convergence</div><div class="cdh-label hollow">Hollow</div><div class="cdh-core red"></div><div class="cdh-core blue"></div><span class="cdh-shard red" style="--i:0;--a:0deg;--d:120px"></span><span class="cdh-shard red" style="--i:1;--a:45deg;--d:166px"></span><span class="cdh-shard red" style="--i:2;--a:90deg;--d:212px"></span><span class="cdh-shard red" style="--i:3;--a:135deg;--d:120px"></span><span class="cdh-shard red" style="--i:4;--a:180deg;--d:166px"></span><span class="cdh-shard red" style="--i:5;--a:225deg;--d:212px"></span><span class="cdh-shard red" style="--i:6;--a:270deg;--d:120px"></span><span class="cdh-shard red" style="--i:7;--a:315deg;--d:166px"></span><span class="cdh-shard blue" style="--i:0;--a:22deg;--d:120px"></span><span class="cdh-shard blue" style="--i:1;--a:67deg;--d:166px"></span><span class="cdh-shard blue" style="--i:2;--a:112deg;--d:212px"></span><span class="cdh-shard blue" style="--i:3;--a:157deg;--d:120px"></span><span class="cdh-shard blue" style="--i:4;--a:202deg;--d:166px"></span><span class="cdh-shard blue" style="--i:5;--a:247deg;--d:212px"></span><span class="cdh-shard blue" style="--i:6;--a:292deg;--d:120px"></span><span class="cdh-shard blue" style="--i:7;--a:337deg;--d:166px"></span><div class="cdh-sphere"></div></div>
+  <div class="cdh" aria-hidden="true"><div class="cdh-label div">Divergence</div><div class="cdh-label hollow">Hollow</div><div class="cdh-core red"></div><span class="cdh-shard red" style="--i:0;--a:0deg;--d:120px"></span><span class="cdh-shard red" style="--i:1;--a:45deg;--d:166px"></span><span class="cdh-shard red" style="--i:2;--a:90deg;--d:212px"></span><span class="cdh-shard red" style="--i:3;--a:135deg;--d:120px"></span><span class="cdh-shard red" style="--i:4;--a:180deg;--d:166px"></span><span class="cdh-shard red" style="--i:5;--a:225deg;--d:212px"></span><span class="cdh-shard red" style="--i:6;--a:270deg;--d:120px"></span><span class="cdh-shard red" style="--i:7;--a:315deg;--d:166px"></span><div class="cdh-sphere"></div></div>
   <div class="turn-pop-particles" id="turnPopParticles" aria-hidden="true"></div>
   <div class="turn-pop-ring" aria-hidden="true"></div>
   <div class="turn-pop-ring r2" aria-hidden="true"></div>
@@ -1651,7 +1680,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v67"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v70"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -1967,11 +1996,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2600);
   }
 
-  /* ---------- Player-to-player transition (v60) ----------
+  /* ---------- Player-to-player transition (v68) ----------
      Every active-player change (setup next player, end turn, bot
-     turn, remote sync) plays Convergence/Divergence/Hollow:
-     outgoing energy diverges red, incoming converges blue, merge
-     into a purple hollow sphere, name emerges; plus diagonal
+     turn, remote sync) plays Divergence/Hollow: outgoing energy
+     diverges red, collapses into a purple hollow sphere, name
+     emerges; plus diagonal
      wipe panels in outgoing -> incoming colours, iris reveal, 3D
      flip card with spring overshoot, letter-by-letter name,
      60-piece split-axis gravity confetti, shockwave rings, light
@@ -2127,7 +2156,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var box = $("turnPopParticles");
     box.innerHTML = "";
     if (turnPopReducedMotion()) return;
-    var cols = ["#a855f7", "#ff2d55", "#3b82f6", "#e9d5ff", item.color];
+    var cols = ["#a855f7", "#ff2d55", "#e9d5ff", item.color];
     var vw = window.innerWidth || 390;
     for (var i = 0; i < 60; i++) {
       var sp = document.createElement("span");
@@ -2153,7 +2182,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
           { transform: "translate(calc(-50% + " + Math.round(x) + "px), calc(-50% + " + Math.round(fallY) + "px)) rotateX(" + spinX + "deg) rotateY(" + spinY + "deg) rotate(" + spinZ + "deg) scale(0.92)", opacity: 0, offset: 1 }
         ], {
           duration: 1250 + Math.random() * 600,
-          delay: 1250 + Math.random() * 220,
+          delay: 850 + Math.random() * 220,
           easing: "cubic-bezier(0.17, 0.84, 0.44, 1)",
           fill: "both"
         });
@@ -2202,8 +2231,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     playTurnChime();
     // ~2s normally; a queued backlog catches up a little faster.
     var dur = turnPopReducedMotion() ? 1300
-      : turnPopQueue.length >= 3 ? 1750
-      : turnPopQueue.length >= 1 ? 2250 : 2900;
+      : turnPopQueue.length >= 3 ? 1500
+      : turnPopQueue.length >= 1 ? 1900 : 2400;
     if (turnPopTimer) clearTimeout(turnPopTimer);
     turnPopTimer = setTimeout(dismissTurnPop, dur);
   }
@@ -2342,7 +2371,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
                  ["right",pairs[1][0]],["left",7-pairs[1][0]]];
     var out = '<div class="cube-scene" aria-hidden="true"><div class="cube cube-' + theme + '">';
     faces.forEach(function(f){
-      out += '<div class="cube-face ' + f[0] + '">';
+      out += '<div class="cube-face ' + f[0] + '"><span class="cube-num">' + f[1] + '</span>';
       (pipMap[f[1]] || pipMap[1]).forEach(function(rc){
         out += '<span class="cube-pip" style="grid-row:' + rc[0] + ';grid-column:' + rc[1] + '"></span>';
       });
@@ -2361,7 +2390,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     el.classList.remove("leaving", "landed", "settling", "charging", "orbiting", "frozen", "hollow");
     el.classList.add("show", "rolling", "charging");
     $("diceLabel").textContent = (item.name ? item.name + " rolled" : "Rolling…");
-    var phaseEl = $("dicePhase"); if (phaseEl) phaseEl.textContent = reduced ? "" : "Rays";
+    var phaseEl = $("dicePhase"); if (phaseEl) phaseEl.textContent = reduced ? "" : "Comets";
     function setPhase(txt) { if (!phaseEl || reduced) return; phaseEl.style.opacity = "0"; setTimeout(function(){ phaseEl.textContent = txt; phaseEl.style.opacity = "1"; }, 180); }
     $("diceTotal").textContent = "";
     el.setAttribute("aria-label", "Rolling dice");
@@ -2378,9 +2407,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       dicePopLater(finish, 800);
     } else {
       setFaces(item.d1, item.d2); // true cube spins; front face is the result
-      dicePopLater(function(){ el.classList.remove("charging"); el.classList.add("orbiting"); setPhase("Zoom"); }, 700);
+      dicePopLater(function(){ el.classList.remove("charging"); el.classList.add("orbiting"); setPhase("Zoom in"); }, 700);
       dicePopLater(function(){ el.classList.remove("orbiting"); el.classList.add("frozen"); setPhase("Clash"); if (navigator.vibrate) { try { navigator.vibrate([60,40,90]); } catch(e){} } }, 2380);
-      dicePopLater(function(){ el.classList.add("hollow"); setPhase("Hollow"); }, 2560);
+      dicePopLater(function(){ el.classList.add("hollow"); setPhase("Purple roll"); }, 2560);
       dicePopLater(land, 2720);
     }
     function land() {
