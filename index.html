@@ -523,11 +523,40 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .dev-meta { font-size: 12px; font-weight: 700; }
 .dev-sub { font-size: 10.5px; color: var(--muted); }
 
-/* Private Notice & Incoming Trade Cards */
-.notice-box {
-  background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56,189,248,0.35);
-  border-radius: 10px; padding: 8px 10px; font-size: 12px; color: #e0f2fe;
+/* Player summary (descriptive, no action log) & Incoming Trade Cards */
+.player-summary {
+  background: linear-gradient(180deg, rgba(148,178,205,0.10), rgba(148,178,205,0.04));
+  border: 1px solid var(--border); border-radius: 14px; padding: 12px;
+  display: flex; flex-direction: column; gap: 10px;
 }
+.ps-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.ps-dot { width: 16px; height: 16px; border-radius: 50%; flex-shrink: 0;
+  border: 2px solid rgba(255,255,255,0.75); box-shadow: 0 1px 5px rgba(0,0,0,0.5); }
+.ps-name { font-size: 17px; font-weight: 800; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.ps-turn { margin-left: auto; flex-shrink: 0; font-size: 11px; font-weight: 800;
+  padding: 4px 8px; border-radius: 999px; background: rgba(148,178,205,0.14);
+  color: var(--muted); }
+.ps-turn.active { background: rgba(245,185,66,0.20); color: #fde68a;
+  border: 1px solid rgba(245,185,66,0.5); }
+.ps-vp { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ps-vp b { font-size: 24px; line-height: 1; }
+.ps-vp span { font-size: 12px; color: var(--muted); font-weight: 600; }
+.ps-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.ps-stat { background: rgba(10,21,32,0.45); border: 1px solid var(--border);
+  border-radius: 10px; padding: 8px 9px; min-width: 0; }
+.ps-stat .ps-k { font-size: 10px; font-weight: 800; text-transform: uppercase;
+  letter-spacing: 0.05em; color: var(--muted); margin-bottom: 3px; }
+.ps-stat .ps-v { font-size: 13.5px; font-weight: 800; line-height: 1.35;
+  overflow-wrap: anywhere; }
+.ps-stat .ps-sub { font-size: 11px; color: var(--muted); font-weight: 600;
+  line-height: 1.35; overflow-wrap: anywhere; }
+.ps-badge { display: inline-block; font-size: 10.5px; font-weight: 800;
+  color: #fde68a; background: rgba(245,185,66,0.16);
+  border: 1px solid rgba(245,185,66,0.45); border-radius: 999px;
+  padding: 1px 7px; margin-left: 5px; vertical-align: 1px; }
+@media (max-width: 380px) { .ps-grid { grid-template-columns: 1fr 1fr; gap: 5px; }
+  .ps-stat { padding: 7px; } }
 .trade-card {
   background: rgba(15, 39, 66, 0.72); border: 1px solid rgba(56, 189, 248, 0.4);
   border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px;
@@ -904,7 +933,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v38"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v39"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -6800,24 +6829,110 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       hitLayer + eventLayer + previewLayer + robberLayer;
   }
 
-  /* ---------- Rendering: Private Hand Drawer ---------- */
+  /* ---------- Rendering: Player Summary Drawer ---------- */
+  /* Descriptive player summary for the tile-click drawer. Current state
+     only — no action log, history, or notices list. Private details
+     (resource breakdown, dev types, total VP) appear only when
+     privateView (own hand, unlocked); everyone else gets public VP,
+     totals/counts, and board-visible facts (pieces, ports, road). */
+  function playerSummaryHtml(p, privateView) {
+    var isTurn = (p.id === activePlayer().id);
+    var publicVP = calcPublicVP(p.id);
+    var totalVP = privateView ? calcTotalVP(p.id) : publicVP;
+    var hiddenVP = privateView ? Math.max(0, totalVP - publicVP) : 0;
+    var cards = effectiveCardCount(p);
+    var devHeld = typeof p.devCount === "number" ? p.devCount : (p.devCards || []).length;
+    var roadLen = calcPlayerLongestRoad(p.id);
+    var hasLR = state.longestRoadOwner === p.id;
+    var hasLA = state.largestArmyOwner === p.id;
+    var settlements = 0, cities = 0, roads = 0, portSet = {};
+    state.board.vertices.forEach(function (v) {
+      if (v.owner === p.id) {
+        if (v.building === "city") cities++; else settlements++;
+        if (v.port) portSet[v.port] = true;
+      }
+    });
+    state.board.edges.forEach(function (e) { if (e.owner === p.id) roads++; });
+    var ports = Object.keys(portSet).map(function (pt) {
+      return pt === "3:1" ? "3:1 any" :
+        "2:1 " + (RES_META[pt] ? RES_META[pt].icon + " " + RES_META[pt].name : pt);
+    });
+    var resBreakdown = privateView
+      ? RESOURCES.map(function (r) {
+          return RES_META[r].icon + " " + (p.resources[r] || 0);
+        }).join(" · ")
+      : "Breakdown is private";
+    var devTypes = "Types are private";
+    if (privateView) {
+      var counts = {};
+      (p.devCards || []).forEach(function (dc) {
+        counts[dc.type] = (counts[dc.type] || 0) + 1;
+      });
+      var parts = Object.keys(counts).map(function (t) {
+        return (DEV_NAMES[t] || t) + " ×" + counts[t];
+      });
+      devTypes = parts.length ? parts.join(" · ") : "None held";
+    }
+    var who = esc(p.name) +
+      (sync.room && sync.mySlot === p.id ? " (you)" : "") +
+      (sync.room && isBotSlot(p.id) ? " 🤖" : "");
+    var turnText = state.phase === "GAME_OVER"
+      ? (state.winnerId === p.id ? "🏆 Winner" : "Game over")
+      : isTurn ? "● Active — " + phaseLabel()
+      : "Waiting · Turn " + state.turnNumber;
+    function stat(k, v, sub) {
+      return '<div class="ps-stat"><div class="ps-k">' + k + '</div>' +
+        '<div class="ps-v">' + v + '</div>' +
+        (sub ? '<div class="ps-sub">' + sub + '</div>' : '') + '</div>';
+    }
+    return '<section class="player-summary" aria-label="' + esc(p.name) + ' summary">' +
+      '<div class="ps-head"><span class="ps-dot" style="background:' +
+        colorHex(p.color) + '"></span><span class="ps-name">' + who + '</span>' +
+        '<span class="ps-turn' + (isTurn ? " active" : "") + '">' + esc(turnText) +
+        '</span></div>' +
+      '<div class="ps-vp"><b>' + totalVP + ' VP</b><span>' +
+        (privateView
+          ? "total 🔒 · " + publicVP + " public" +
+            (hiddenVP ? " + " + hiddenVP + " hidden" : "")
+          : "public · hidden VP not shown") +
+        '</span>' +
+        (hasLR ? '<span class="ps-badge">' + roadIcon("#fde68a", 13) +
+          ' Longest Road +2</span>' : '') +
+        (hasLA ? '<span class="ps-badge">⚔ Largest Army +2</span>' : '') +
+      '</div>' +
+      '<div class="ps-grid">' +
+        stat("Resource cards", cardStackIcon(17) + " " + cards, esc(resBreakdown)) +
+        stat("Development cards", devCardStackIcon(16) + " " + devHeld,
+          esc(devTypes)) +
+        stat("Knights opened", "⚔ " + p.knightsPlayed,
+          hasLA ? "Largest Army holder" : "Largest Army at 3+") +
+        stat("Longest road", roadIcon(colorHex(p.color), 18) + " " + roadLen,
+          hasLR ? "Longest Road holder" : "Longest Road at 5+") +
+        stat("Pieces on board",
+          "🏠 " + settlements + " · 🏙 " + cities + " · " +
+            roadIcon(colorHex(p.color), 16) + " " + roads,
+          "Left: 🏠 " + p.settlementsLeft + " · 🏙 " + p.citiesLeft +
+            " · roads " + p.roadsLeft) +
+        stat("Ports", ports.length ? esc(ports.join(" · ")) : "None",
+          ports.length ? "Bank trade rates owned" : "No port settlement yet") +
+      '</div></section>';
+  }
+
   function renderDrawer() {
     if (ui.drawerPlayerId === null) return;
     var p = getPlayer(ui.drawerPlayerId);
     if (!p) return;
     syncPlayerCounts(p);
     $("drawerDot").style.background = colorHex(p.color);
-    var drawerPrivateVP = canSeePrivateVP(p.id) ||
-      (canViewHand(p.id) && (state.skipPasswords || !p.pin ||
-        ui.unlockedPlayerId === p.id));
-    $("drawerName").textContent = p.name + " (" +
-      (drawerPrivateVP ? calcTotalVP(p.id) + " VP total" : calcPublicVP(p.id) + " VP public") +
-      " · " + effectiveCardCount(p) + " cards)";
+    // Private details only for your own hand once unlocked (or no PIN).
+    var privateView = canViewHand(p.id) &&
+      (state.skipPasswords || !p.pin || ui.unlockedPlayerId === p.id);
+    $("drawerName").textContent = p.name + " — Summary";
     var body = $("drawerBody");
 
-    // Lock screen if needed
-    if (canViewHand(p.id) && ui.unlockedPlayerId !== p.id && !state.skipPasswords && p.pin) {
-      body.innerHTML =
+    // PIN-locked: public summary above, unlock below for hand/actions.
+    if (canViewHand(p.id) && !privateView) {
+      body.innerHTML = playerSummaryHtml(p, false) +
         '<div class="lock-box">' +
           '<div style="font-size:30px;">🔒</div>' +
           '<div style="font-weight:700;">Pass device to ' + esc(p.name) + '</div>' +
@@ -6836,24 +6951,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var html = "";
 
     if (!canViewHand(p.id)) {
-      var pubCards = effectiveCardCount(p);
-      var pubDev = typeof p.devCount === "number" ? p.devCount : p.devCards.length;
-      body.innerHTML =
-        '<div style="text-align:center;padding:18px 8px;">' +
-        '<div style="font-size:30px;">🔒</div>' +
-        '<div style="font-weight:700;margin:6px 0;">' + esc(p.name) + "'s portfolio is private</div>" +
-        '<div style="font-size:13px;color:var(--muted);">' + cardStackIcon(18) + " " + pubCards + ' resource cards · ' + devCardStackIcon(17) + ' ' + pubDev +
-        ' dev cards · ⚔ ' + p.knightsPlayed + ' knights<br>🏠 ' + p.settlementsLeft +
-        ' 🏙 ' + p.citiesLeft + ' ' + roadIcon(colorHex(p.color), 18) + ' ' + p.roadsLeft + ' pieces left · ' +
-        calcPublicVP(p.id) + ' public VP</div></div>';
+      // Other player / spectator: descriptive public summary only.
+      body.innerHTML = playerSummaryHtml(p, false);
       return;
     }
 
-    // Private Notices
-    if (p.notices.length > 0) {
-      html += '<div class="notice-box">' + p.notices.map(function (n) { return '<div>• ' + esc(n) + '</div>'; }).join("") +
-        '<button type="button" id="clearNoticesBtn" class="btn-ghost" style="margin-top:6px; padding:3px 8px; font-size:11px;">Clear</button></div>';
-    }
+    // Own unlocked hand: summary first, then actions below.
+    // No notices/action-log list is shown in the drawer.
+    html += playerSummaryHtml(p, true);
 
     // Discard Prompt + selection state
     var discardSel = (discardNeed > 0 && canActFor(p.id)) ? discardSelectionFor(p.id) : null;
@@ -7392,13 +7497,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         var p = getPlayer(ui.drawerPlayerId);
         if (p && inp && inp.value === p.pin) { ui.unlockedPlayerId = p.id; renderDrawer(); }
         else { showToast("Incorrect lock key."); }
-        return;
-      }
-      if (btn.id === "clearNoticesBtn") {
-        var pl = getPlayer(ui.drawerPlayerId);
-        if (pl && gateActor(pl.id, { type: "clearNotices" }) === "local") {
-          pl.notices = []; saveState(); renderDrawer();
-        }
         return;
       }
       var dPlus = btn.getAttribute("data-discard-plus");
