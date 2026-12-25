@@ -933,7 +933,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v42"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v43"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -6384,6 +6384,23 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     d += '<linearGradient id="robberBase" x1="0" y1="0" x2="0" y2="1">' +
       '<stop offset="0" stop-color="#4b5665"/><stop offset="0.45" stop-color="#2b333f"/>' +
       '<stop offset="1" stop-color="#121922"/></linearGradient>';
+    // Samurai robber: indigo/crimson lamellar armour, gold maedate,
+    // steel katana, skin — lit from upper-left like the plinth.
+    d += '<radialGradient id="samuraiArmor" cx="0.34" cy="0.2" r="0.95">' +
+      '<stop offset="0" stop-color="#6d7ca8"/><stop offset="0.45" stop-color="#39466e"/>' +
+      '<stop offset="1" stop-color="#1b2242"/></radialGradient>';
+    d += '<radialGradient id="samuraiRed" cx="0.34" cy="0.2" r="0.95">' +
+      '<stop offset="0" stop-color="#c05f52"/><stop offset="0.45" stop-color="#84332f"/>' +
+      '<stop offset="1" stop-color="#4a1c20"/></radialGradient>';
+    d += '<linearGradient id="samuraiGold" x1="0" y1="0" x2="0.4" y2="1">' +
+      '<stop offset="0" stop-color="#f4de9a"/><stop offset="0.55" stop-color="#cfa64e"/>' +
+      '<stop offset="1" stop-color="#8a6420"/></linearGradient>';
+    d += '<linearGradient id="samuraiSteel" x1="0" y1="1" x2="1" y2="0">' +
+      '<stop offset="0" stop-color="#8fa5ba"/><stop offset="0.55" stop-color="#d7e2ec"/>' +
+      '<stop offset="1" stop-color="#f7fafc"/></linearGradient>';
+    d += '<radialGradient id="samuraiSkin" cx="0.4" cy="0.3" r="0.9">' +
+      '<stop offset="0" stop-color="#eec39c"/><stop offset="0.6" stop-color="#cf9868"/>' +
+      '<stop offset="1" stop-color="#9c653c"/></radialGradient>';
     d += '<radialGradient id="oceanGrad" cx="0.5" cy="0.42" r="0.85">' +
       '<stop offset="0" stop-color="#4f7d9c"/><stop offset="0.55" stop-color="#38607e"/>' +
       '<stop offset="1" stop-color="#23465e"/></radialGradient>';
@@ -6727,10 +6744,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
     }
 
-    // Robber pawn: centered in the hex (number token top-left, accent
-    // badge top-right and terrain label below all stay clear). 3D look
+    // Robber: Japanese warrior (samurai) centered in the hex (number
+    // token top-left, accent badge top-right, terrain label below all
+    // stay clear). Kabuto with gold crescent maedate, lamellar dou /
+    // sode / kusazuri, menpo mask, katana across the body; 3D look
     // from lit gradients, side shade, rim highlight, plinth + ground
-    // shadow; BLOCKED ribbon sits on the plinth front. pointer-events
+    // shadow; BLOCKED ribbon on the plinth front. pointer-events
     // none via #robberToken, so hex taps pass straight through.
     var rh = b.hexes[b.robberHex];
     var rx = rh.x, ry = rh.y - 1;
@@ -6741,31 +6760,59 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         '<ellipse class="robber-shadow" cx="1.5" cy="24.5" rx="19" ry="5.4" fill="rgba(4,8,12,0.50)"/>' +
         '<ellipse class="robber-shadow" cx="1" cy="24" rx="13" ry="3.8" fill="rgba(4,8,12,0.45)"/>' +
         '<g class="robber-inner"><g class="robber-bob">' +
-          // Plinth: side wall + lit top ellipse = pawn base with depth.
           '<path d="M-17,18 L17,18 L14.5,25 Q0,29 -14.5,25 Z" fill="url(#robberBase)" stroke="#090e14" stroke-width="1.4"/>' +
           '<ellipse cx="0" cy="18" rx="17" ry="4.6" fill="#525e6d" stroke="#090e14" stroke-width="1.2"/>' +
           '<ellipse cx="-3" cy="17.2" rx="10" ry="2.6" fill="rgba(255,255,255,0.20)"/>' +
-          // Cloak body, right-side shade, left rim light, fold lines.
-          '<path d="M0,-24 C9,-24 13,-16 13.5,-8 C16,2 17,10 16,18.5 Q0,23 -16,18.5 C-17,10 -16,2 -13.5,-8 C-13,-16 -9,-24 0,-24 Z" ' +
-            'fill="url(#robberBody)" stroke="rgba(232,238,244,0.85)" stroke-width="1.5"/>' +
-          '<path d="M0,-24 C9,-24 13,-16 13.5,-8 C16,2 17,10 16,18.5 Q8,21 0,21.5 Z" fill="rgba(0,0,0,0.30)"/>' +
-          '<path d="M-10.5,-15 C-13,-6 -13.2,5 -11.5,14" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="2.6" stroke-linecap="round"/>' +
-          '<path d="M-6,2 C-6.5,8 -6.5,13 -5.5,18 M6.5,2 C7,8 7,13 6,18" fill="none" stroke="rgba(0,0,0,0.38)" stroke-width="1.6" stroke-linecap="round"/>' +
-          // Hood opening: dark face void, glowing eyes, hood rim.
-          '<ellipse cx="0" cy="-12.5" rx="8.6" ry="9.8" fill="url(#robberFace)" stroke="rgba(255,255,255,0.28)" stroke-width="1.2"/>' +
-          '<path d="M-8.6,-14 Q0,-24.5 8.6,-14" fill="none" stroke="#79858f" stroke-width="2.6" stroke-linecap="round"/>' +
-          '<path d="M-6.5,-19.5 Q-2,-22.5 2.5,-21.5" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="1.8" stroke-linecap="round"/>' +
-          '<circle cx="-3.2" cy="-12.5" r="2.7" fill="rgba(248,113,113,0.35)"/>' +
-          '<circle cx="3.2" cy="-12.5" r="2.7" fill="rgba(248,113,113,0.35)"/>' +
-          '<circle cx="-3.2" cy="-12.5" r="1.35" fill="#fca5a5"/>' +
-          '<circle cx="3.2" cy="-12.5" r="1.35" fill="#fca5a5"/>' +
-          // Sash + clasp across the cloak.
-          '<path d="M-13.5,5 Q0,9.5 13.5,5 L13.8,10.5 Q0,15 -13.8,10.5 Z" fill="#7f1d1d" stroke="rgba(255,220,200,0.35)" stroke-width="0.8"/>' +
-          '<circle cx="0" cy="8.2" r="2.7" fill="#d8b25c" stroke="#6b4e12" stroke-width="1"/>' +
-          '<circle cx="-0.8" cy="7.4" r="0.9" fill="rgba(255,255,255,0.75)"/>' +
+          '<path d="M-9.5,-19 L-13.5,-13 L-12.5,-6.5 L-7.5,-9 Z" fill="url(#samuraiRed)" stroke="#160d10" stroke-width="1.1"/>' +
+          '<path d="M9.5,-19 L13.5,-13 L12.5,-6.5 L7.5,-9 Z" fill="url(#samuraiRed)" stroke="#160d10" stroke-width="1.1"/>' +
+          '<path d="M-12.8,-12.5 L-8.2,-10 M-12.4,-9.3 L-8,-7.6 M12.8,-12.5 L8.2,-10 M12.4,-9.3 L8,-7.6" fill="none" stroke="rgba(244,222,154,0.75)" stroke-width="1.1"/>' +
+          '<path d="M-13,6.5 L13,6.5 L16,18.5 Q0,21.5 -16,18.5 Z" fill="url(#samuraiArmor)" stroke="#10131f" stroke-width="1.4"/>' +
+          '<path d="M-14.2,10.5 Q0,13.2 14.2,10.5 M-15.2,14.2 Q0,17 15.2,14.2" fill="none" stroke="#c05f52" stroke-width="2"/>' +
+          '<path d="M-9,8 L-10,17.5 M-4.5,8.6 L-5,18.6 M0,8.8 L0,19 M4.5,8.6 L5,18.6 M9,8 L10,17.5" fill="none" stroke="rgba(244,222,154,0.55)" stroke-width="1.1"/>' +
+          '<path d="M0,6.5 L13,6.5 L16,18.5 Q8,20.2 0,20.4 Z" fill="rgba(0,0,0,0.24)"/>' +
+          '<path d="M-11,-9 Q0,-12 11,-9 L13,7.5 Q0,10.5 -13,7.5 Z" fill="url(#samuraiRed)" stroke="#160d10" stroke-width="1.4"/>' +
+          '<path d="M-11.8,-4.5 Q0,-2 11.8,-4.5 M-12.4,0 Q0,2.6 12.4,0 M-12.9,4.5 Q0,7.2 12.9,4.5" fill="none" stroke="rgba(27,34,66,0.85)" stroke-width="2.1"/>' +
+          '<path d="M-11.8,-6.2 Q0,-3.7 11.8,-6.2 M-12.4,-1.7 Q0,0.9 12.4,-1.7 M-12.9,2.8 Q0,5.5 12.9,2.8" fill="none" stroke="rgba(244,222,154,0.65)" stroke-width="1"/>' +
+          '<path d="M0,-10.6 Q6,-11.4 11,-9 L13,7.5 Q6.5,9.2 0,9.4 Z" fill="rgba(0,0,0,0.22)"/>' +
+          '<path d="M-9.5,-7.5 C-11,-2 -11.4,2.5 -11,6" fill="none" stroke="rgba(255,255,255,0.5)" stroke-width="2.2" stroke-linecap="round"/>' +
+          '<circle cx="0" cy="-7.6" r="2.5" fill="url(#samuraiGold)" stroke="#6b4e12" stroke-width="0.9"/>' +
+          '<polygon points="-11.5,-11 -21,-8 -20,4.5 -11.5,6.5" fill="url(#samuraiArmor)" stroke="#10131f" stroke-width="1.4"/>' +
+          '<polygon points="11.5,-11 21,-8 20,4.5 11.5,6.5" fill="url(#samuraiArmor)" stroke="#10131f" stroke-width="1.4"/>' +
+          '<path d="M-20.6,-4 L-11.8,-5.2 M-20.3,0.2 L-11.7,-1 M20.6,-4 L11.8,-5.2 M20.3,0.2 L11.7,-1" fill="none" stroke="#c05f52" stroke-width="1.9"/>' +
+          '<path d="M-20.8,-6.2 L-11.7,-7.6 M20.8,-6.2 L11.7,-7.6" fill="none" stroke="rgba(244,222,154,0.8)" stroke-width="1.1"/>' +
+          '<polygon points="11.5,-11 21,-8 20,4.5 11.5,6.5" fill="rgba(0,0,0,0.20)"/>' +
+          '<path d="M-16,2 Q-14.5,9 -8.5,11.2" fill="none" stroke="#2c3760" stroke-width="5" stroke-linecap="round"/>' +
+          '<path d="M16,2 Q9,8.5 -1.5,9.8" fill="none" stroke="#232c4e" stroke-width="5" stroke-linecap="round"/>' +
+          '<polygon points="-3.2,7.2 16.5,-6.8 20.2,-8.6 18.2,-4.2 0.2,10.2" fill="url(#samuraiSteel)" stroke="#33424f" stroke-width="1.1"/>' +
+          '<path d="M-1.5,8.6 L17.5,-5.6" fill="none" stroke="rgba(255,255,255,0.85)" stroke-width="1.1"/>' +
+          '<path d="M-11.5,14.2 L-3.6,8.6" fill="none" stroke="#2b2118" stroke-width="4.2" stroke-linecap="round"/>' +
+          '<path d="M-9.8,12.4 l1.8,1.4 M-7.8,11 l1.8,1.4 M-5.8,9.6 l1.8,1.4" fill="none" stroke="#cfa64e" stroke-width="1.1"/>' +
+          '<ellipse cx="-3.4" cy="8.6" rx="2" ry="3.1" transform="rotate(38 -3.4 8.6)" fill="url(#samuraiGold)" stroke="#6b4e12" stroke-width="0.9"/>' +
+          '<circle cx="-7.6" cy="11.4" r="2.8" fill="url(#samuraiSkin)" stroke="#6e4525" stroke-width="0.9"/>' +
+          '<circle cx="-4.6" cy="9.6" r="2.6" fill="url(#samuraiSkin)" stroke="#6e4525" stroke-width="0.9"/>' +
+          '<ellipse cx="0" cy="-15" rx="7.6" ry="8.4" fill="url(#samuraiSkin)" stroke="#6e4525" stroke-width="1"/>' +
+          '<circle cx="-3.4" cy="-16.4" r="2.5" fill="rgba(220,60,45,0.35)"/>' +
+          '<circle cx="3.4" cy="-16.4" r="2.5" fill="rgba(220,60,45,0.35)"/>' +
+          '<path d="M-6.2,-18.6 L-1.4,-17.2 M6.2,-18.6 L1.4,-17.2" fill="none" stroke="#1c1410" stroke-width="1.9" stroke-linecap="round"/>' +
+          '<circle cx="-3.4" cy="-16.2" r="1.15" fill="#180f0c"/>' +
+          '<circle cx="3.4" cy="-16.2" r="1.15" fill="#180f0c"/>' +
+          '<path d="M-7.2,-13.2 Q0,-10.6 7.2,-13.2 L6.2,-7.6 Q0,-5.2 -6.2,-7.6 Z" fill="url(#samuraiRed)" stroke="#160d10" stroke-width="1.1"/>' +
+          '<path d="M-1.8,-12.6 L0,-10.8 L1.8,-12.6" fill="none" stroke="rgba(244,222,154,0.85)" stroke-width="1.2"/>' +
+          '<path d="M-3.6,-9.2 Q0,-8.2 3.6,-9.2" fill="none" stroke="#f3e6cf" stroke-width="1.5" stroke-linecap="round"/>' +
+          '<path d="M-2.4,-8.9 l0,1.3 M0,-8.6 l0,1.3 M2.4,-8.9 l0,1.3" fill="none" stroke="#f3e6cf" stroke-width="1"/>' +
+          '<polygon points="-10,-20.5 -13.2,-23.5 -12.2,-17.8 -9.4,-17.2" fill="url(#samuraiArmor)" stroke="#cfa64e" stroke-width="1"/>' +
+          '<polygon points="10,-20.5 13.2,-23.5 12.2,-17.8 9.4,-17.2" fill="url(#samuraiArmor)" stroke="#cfa64e" stroke-width="1"/>' +
+          '<path d="M-10.5,-16.8 Q-10.2,-28 0,-28.6 Q10.2,-28 10.5,-16.8 Q0,-20.4 -10.5,-16.8 Z" fill="url(#samuraiArmor)" stroke="#0d1020" stroke-width="1.4"/>' +
+          '<path d="M0,-28.4 Q-5.5,-24 -7,-18.4 M0,-28.4 Q5.5,-24 7,-18.4 M0,-28.4 L0,-19.6" fill="none" stroke="rgba(207,166,78,0.7)" stroke-width="1.1"/>' +
+          '<path d="M-7.5,-25.5 Q-3.5,-27.8 1.5,-27.6" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="1.7" stroke-linecap="round"/>' +
+          '<circle cx="-7" cy="-19.2" r="0.95" fill="#e8cf8e"/><circle cx="-3.5" cy="-20.2" r="0.95" fill="#e8cf8e"/>' +
+          '<circle cx="0" cy="-20.5" r="0.95" fill="#e8cf8e"/><circle cx="3.5" cy="-20.2" r="0.95" fill="#e8cf8e"/>' +
+          '<circle cx="7" cy="-19.2" r="0.95" fill="#e8cf8e"/>' +
+          '<path d="M-10.5,-16.8 Q0,-20.4 10.5,-16.8" fill="none" stroke="url(#samuraiGold)" stroke-width="1.8"/>' +
+          '<rect x="-1.7" y="-31.5" width="3.4" height="4.6" rx="1" fill="url(#samuraiGold)" stroke="#6b4e12" stroke-width="0.9"/>' +
+          '<path d="M-12,-39.5 C-8,-28.2 8,-28.2 12,-39.5 C6,-33.2 -6,-33.2 -12,-39.5 Z" fill="url(#samuraiGold)" stroke="#7a5510" stroke-width="1.2"/>' +
+          '<path d="M-10.2,-37.6 C-6.5,-30.6 6.5,-30.6 10.2,-37.6" fill="none" stroke="rgba(255,255,255,0.7)" stroke-width="1.2"/>' +
         '</g></g>' +
-        // BLOCKED ribbon integrated on the plinth front (not floating
-        // over the tile edge / accent badge as before).
         '<rect x="-24" y="19" width="48" height="9.5" rx="4.75" fill="rgba(122,38,30,0.97)" stroke="rgba(255,240,224,0.85)" stroke-width="1"/>' +
         '<text x="0.4" y="23.9" text-anchor="middle" dominant-baseline="central" font-size="7" font-weight="800" letter-spacing="0.9" fill="#fff6ea">BLOCKED</text>' +
       '</g>';
