@@ -690,7 +690,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v20"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v21"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -1465,6 +1465,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (/placed 2nd settlement & received/.test(t)) {
         return t.replace(/ & received.*$/, " & received starting resources.");
       }
+      if (/wins the game with \d+ VP/.test(t)) {
+        // Total includes hidden VP cards; public log must not leak it.
+        return t.replace(/ with \d+ VP/, "");
+      }
       if (/played Monopoly on .*\(gained \d+\)/.test(t)) {
         return t.replace(/\(gained \d+\)/, "(gained cards)");
       }
@@ -1500,6 +1504,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         id: pl.id, name: pl.name, color: pl.color, pin: "",
         resources: emptyHand(), resourceCount: totalCards(pl.resources),
         devCards: [], devCount: (pl.devCards || []).length,
+        publicVP: calcPublicVP(pl.id), // public only; hidden VP never published
         knightsPlayed: pl.knightsPlayed, roadsLeft: pl.roadsLeft,
         settlementsLeft: pl.settlementsLeft, citiesLeft: pl.citiesLeft,
         notices: []
@@ -1519,6 +1524,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         resourceCount: pl.resourceCount,
         devCards: JSON.parse(JSON.stringify(pl.devCards || [])),
         devCount: pl.devCount,
+        publicVP: calcPublicVP(slot),
+        hiddenVP: calcHiddenVP(slot),
+        totalVP: calcTotalVP(slot), // own private channel only
         notices: (pl.notices || []).slice(),
         // Personalized last-event detail (e.g. which card was stolen)
         // for THIS slot only; public state carries count-only text.
@@ -1539,7 +1547,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var pl = getPlayer(sync.mySlot);
     if (!pl) return false;
     var before = JSON.stringify([pl.resources, pl.resourceCount,
-      pl.devCards, pl.devCount, pl.notices, sync.privateEvent || null]);
+      pl.devCards, pl.devCount, pl.notices, sync.privateEvent || null,
+      pl.privateTotalVP, pl.privateHiddenVP]);
     var priv = sync.privateData.player || {};
     if (priv.resources && typeof priv.resources === "object") {
       pl.resources = cloneHand(priv.resources);
@@ -1549,10 +1558,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
     pl.devCards = JSON.parse(JSON.stringify(priv.devCards || []));
     pl.devCount = pl.devCards.length;
+    if (typeof priv.totalVP === "number") pl.privateTotalVP = priv.totalVP;
+    if (typeof priv.hiddenVP === "number") pl.privateHiddenVP = priv.hiddenVP;
     pl.notices = (priv.notices || []).slice();
     sync.privateEvent = priv.event || null;
     var changed = JSON.stringify([pl.resources, pl.resourceCount,
-      pl.devCards, pl.devCount, pl.notices, sync.privateEvent || null]) !== before;
+      pl.devCards, pl.devCount, pl.notices, sync.privateEvent || null,
+      pl.privateTotalVP, pl.privateHiddenVP]) !== before;
     if (changed) sync.diag.privateApplied++;
     return changed;
   }
@@ -3525,6 +3537,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     raw.devDeck = asArr(raw.devDeck);
     raw.discardQueue = asArr(raw.discardQueue);
     if (typeof raw.devDeckCount !== "number") raw.devDeckCount = raw.devDeck.length;
+    if (raw.afterRobberPhase !== "PRE_ROLL" && raw.afterRobberPhase !== "MAIN") {
+      raw.afterRobberPhase = null;
+    }
     raw.stealTargets = asArr(raw.stealTargets)
       .map(function (id) { return Number(id); })
       .filter(function (id, idx, arr) {
@@ -3539,6 +3554,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var p = raw.players[i];
       p.resources = cloneHand(p.resources);
       p.devCards = asArr(p.devCards);
+      // Private VP is recomputed locally / arrives on the private
+      // channel; never trust it from a (public) state payload.
+      delete p.privateTotalVP; delete p.privateHiddenVP; delete p.totalVP;
+      delete p.hiddenVP; delete p.publicVP;
       p.notices = asArr(p.notices);
       // A non-empty breakdown is authoritative (full local hand); an
       // empty one may be a viewer's redacted opponent, whose published
@@ -3738,6 +3757,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       lastRoll: null, // { d1, d2, total }
       devDeck: buildDevDeck(),
       playedDevThisTurn: false,
+      afterRobberPhase: null, // PRE_ROLL if Knight played before rolling, else MAIN
       freeRoadsLeft: 0,
       longestRoadOwner: null,
       longestRoadLen: 4,
@@ -3784,15 +3804,44 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     return vp;
   }
 
-  function calcTotalVP(pid) {
-    var vp = calcPublicVP(pid);
-    var p = getPlayer(pid);
+  function calcHiddenVP(pid) {
+    var p = getPlayer(pid), n = 0;
     if (p) {
-      for (var i = 0; i < p.devCards.length; i++) {
-        if (p.devCards[i].type === "vp") vp += 1;
+      for (var i = 0; i < (p.devCards || []).length; i++) {
+        if (p.devCards[i].type === "vp") n += 1;
       }
     }
+    // Own private channel may know the hidden count before devCards merge.
+    if (p && sync.room && sync.mySlot === pid &&
+        typeof p.privateHiddenVP === "number") {
+      n = Math.max(n, p.privateHiddenVP);
+    }
+    return n;
+  }
+
+  function calcTotalVP(pid) {
+    var vp = calcPublicVP(pid) + calcHiddenVP(pid);
+    var p = getPlayer(pid);
+    if (p && sync.room && sync.mySlot === pid &&
+        typeof p.privateTotalVP === "number") {
+      vp = Math.max(vp, p.privateTotalVP);
+    }
     return vp;
+  }
+
+  /* Who may see pid's TOTAL (incl. hidden VP dev cards) on THIS screen?
+     Sync: only your own slot (host sees others' public VP only, even
+     though the host device holds full state; spectators see all public).
+     Offline pass-and-play: the unlocked player, or the active player
+     when their hand isn't PIN-locked. Everyone else: public VP. */
+  function canSeePrivateVP(pid) {
+    if (sync.room) return sync.mySlot !== null && pid === sync.mySlot;
+    if (ui.unlockedPlayerId === pid) return true;
+    var p = getPlayer(pid);
+    return !!p && pid === activePlayer().id && (state.skipPasswords || !p.pin);
+  }
+  function displayVP(pid) {
+    return canSeePrivateVP(pid) ? calcTotalVP(pid) : calcPublicVP(pid);
   }
 
   function calcPlayerLongestRoad(pid) {
@@ -4266,6 +4315,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var rollText = ap.name + " rolled " + total + " (" +
       state.lastRoll.d1 + "+" + state.lastRoll.d2 + ")";
     if (total === 7) {
+      state.afterRobberPhase = "MAIN"; // rolled already: robber -> main phase
       var queue = [];
       for (var i = 0; i < state.players.length; i++) {
         var tc = totalCards(state.players[i].resources);
@@ -4481,10 +4531,18 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     });
     return out;
   }
+  /* Where play resumes once robber+steal resolve. A Knight played
+     BEFORE rolling must not skip the roll: it returns to PRE_ROLL.
+     A Knight in MAIN, or a rolled 7, returns to MAIN. */
+  function robberReturnPhase() {
+    return state.afterRobberPhase === "PRE_ROLL" ? "PRE_ROLL" : "MAIN";
+  }
   function finishStealPhase() {
     stealPendingKey = "";
     state.stealTargets = [];
-    state.phase = "MAIN";
+    state.phase = robberReturnPhase();
+    state.afterRobberPhase = null;
+    if (state.phase === "PRE_ROLL") showToast("Knight done — now roll the dice.");
     closeModal();
     syncAllPlayerCounts();
     saveState(); renderAll(); // repaints scoreboard + open private hand + action bar
@@ -4638,8 +4696,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (canActFor(ap.id)) showStealModal();
     } else {
       state.stealTargets = [];
-      state.phase = "MAIN";
-      showToast("Blocked " + label + "! No adjacent opponent has cards.");
+      state.phase = robberReturnPhase();
+      state.afterRobberPhase = null;
+      showToast("Blocked " + label + "! No adjacent opponent has cards." +
+        (state.phase === "PRE_ROLL" ? " Now roll the dice." : ""));
       saveState(); renderAll();
     }
     setTimeout(function () { ui.robberHop = false; }, 650);
@@ -4758,6 +4818,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (gateActor(activePlayer().id, { type: "endTurn" }) !== "local") return;
     if (state.freeRoadsLeft > 0) { showToast("Place your remaining free Road Building road first."); return; }
     state.openTrade = null;
+    state.afterRobberPhase = null;
     state.playedDevThisTurn = false;
     state.lastRoll = null;
     ui.buildMode = null;
@@ -4825,6 +4886,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         previewCard.type === "knight"
           ? p.name + " plays a Knight: move the robber to block a hex, " +
             "then steal 1 random card from an adjacent opponent. " +
+            (state.phase === "PRE_ROLL"
+              ? "You still roll the dice afterwards. "
+              : "") +
             "Knights played count toward Largest Army."
         : previewCard.type === "road_building"
           ? p.name + " plays Road Building: place up to " +
@@ -4862,13 +4926,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (card.type !== "knight" && state.phase !== "MAIN") { showToast("Roll dice before playing this card."); return; }
 
     if (card.type === "knight") {
+      var knightPreRoll = (state.phase === "PRE_ROLL");
       p.devCards.splice(idx, 1);
       p.knightsPlayed++;
       state.playedDevThisTurn = true;
+      // Pre-roll Knight: robber/steal first, THEN the dice roll.
+      state.afterRobberPhase = knightPreRoll ? "PRE_ROLL" : "MAIN";
       state.phase = "MOVE_ROBBER";
       closeDrawer();
       addEvent("dev", p.name + " played a Knight (" + p.knightsPlayed +
-        " total) — moving the robber.", { actorId: p.id });
+        " total) — moving the robber" +
+        (knightPreRoll ? ", then rolling." : "."), { actorId: p.id });
       updateAwardsAndVictory();
       saveState(); renderAll();
       return;
@@ -5336,7 +5404,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var p = state.players[i];
       var isTurn = (i === state.turnIndex);
       var isView = (ui.drawerPlayerId === p.id);
-      var vp = calcPublicVP(p.id);
+      var vp = displayVP(p.id); // own total (incl. hidden), others public
       var cards = effectiveCardCount(p); // actual in-hand, incl. cards still to discard
       var discardNeed = 0;
       for (var d = 0; d < state.discardQueue.length; d++) {
@@ -5347,7 +5415,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       html += '<div class="sb-name"><span class="turn-dot" style="background:' + colorHex(p.color) + '"></span>' + esc(p.name) +
         (sync.room && sync.mySlot === p.id ? ' (you)' : '') +
         (sync.room && isBotSlot(p.id) ? ' 🤖' : '') + '</div>';
-      html += '<div class="sb-vp">' + vp + ' VP</div></div>';
+      html += '<div class="sb-vp">' + vp + ' VP' +
+        (canSeePrivateVP(p.id) && calcHiddenVP(p.id) > 0 ? ' 🔒' : '') +
+        '</div></div>';
       html += '<div class="sb-meta"><span>🃏' + cards + ' · ⚔' + p.knightsPlayed + '</span><span>🏠' + p.settlementsLeft + ' 🏙' + p.citiesLeft + ' 🛣' + p.roadsLeft + '</span></div>';
       var badges = "";
       if (state.longestRoadOwner === p.id) badges += '<span class="mini-badge">🛣 LR +2</span>';
@@ -5454,8 +5524,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         colorHex(p.color) + '"></span>' +
         esc(sync.room ? "Your hand" : p.name + "'s hand") + "</span>" +
       '<span class="ohs-res">' + chips + "</span>" +
-      '<span class="ohs-meta">🎴 ' + devN + " · " + calcPublicVP(pid) +
-        " VP · tap for actions</span>";
+      '<span class="ohs-meta">🎴 ' + devN + " · " + displayVP(pid) +
+        (canSeePrivateVP(pid) ? " VP total" : " VP") +
+        " · tap for actions</span>";
   }
 
   function renderBottomDock() {
@@ -5525,7 +5596,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       d.label = ui.isRolling ? "Rolling…" : "🎲 Roll Dice";
       d.action = "roll"; d.cls = "btn-gold"; d.disabled = !!ui.isRolling;
     } else if (state.phase === "MOVE_ROBBER") {
-      d.sub = "Tap a highlighted hex to block it";
+      d.sub = "Tap a highlighted hex to block it" +
+        (state.afterRobberPhase === "PRE_ROLL" ? " — then roll the dice" : "");
       d.label = "Move robber";
       d.action = "showBoard"; d.cls = "btn-danger"; d.disabled = false;
     } else if (state.phase === "STEAL") {
@@ -5909,8 +5981,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!p) return;
     syncPlayerCounts(p);
     $("drawerDot").style.background = colorHex(p.color);
+    var drawerPrivateVP = canSeePrivateVP(p.id) ||
+      (canViewHand(p.id) && (state.skipPasswords || !p.pin ||
+        ui.unlockedPlayerId === p.id));
     $("drawerName").textContent = p.name + " (" +
-      (canViewHand(p.id) ? calcTotalVP(p.id) + " VP total" : calcPublicVP(p.id) + " VP public") +
+      (drawerPrivateVP ? calcTotalVP(p.id) + " VP total" : calcPublicVP(p.id) + " VP public") +
       " · " + effectiveCardCount(p) + " cards)";
     var body = $("drawerBody");
 
@@ -6240,7 +6315,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       '<div style="text-align:center; padding:10px 0;">' +
         '<div style="font-size:44px;">🏆</div>' +
         '<h2 style="margin:6px 0;">' + esc(w.name) + ' Wins!</h2>' +
-        '<p style="color:var(--muted); margin:0 0 16px;">Final Score: ' + calcTotalVP(w.id) + ' Victory Points</p>' +
+        '<p style="color:var(--muted); margin:0 0 16px;">Final Score: ' + displayVP(w.id) + ' Victory Points' +
+        (canSeePrivateVP(w.id) ? ' (total)' : ' (public)') + '</p>' +
         '<button type="button" id="victoryNewGameBtn" class="btn-emerald" style="width:100%; padding:12px;">Start New Game</button>' +
       '</div>'
     );
