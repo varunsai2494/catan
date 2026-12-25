@@ -506,7 +506,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 <div id="setupScreen">
   <div class="setup-card">
     <h1 class="setup-title">Catan Offline</h1>
-    <p class="setup-sub">Single-screen Pass &amp; Play · Standard Catan Rules</p>
+    <p class="setup-sub">Offline pass-and-play: this device controls all players — create lobby to lock per-player · Standard Catan Rules</p>
     <div class="sec-label">Players</div>
     <div class="count-row" id="countRow">
       <button type="button" class="count-btn" data-count="2">2 Players</button>
@@ -938,6 +938,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     privateStartedFor: null,
     seenActionIds: {},
     executingRemote: false,
+    executingBot: false,     // host-internal bot auto-play (never a manual click)
+    botTimer: null,
     lobbySizeDraft: 0,
     seq: 0,
     lastSeq: -1,
@@ -1060,7 +1062,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function syncDiagText() {
     var d = sync.diag || freshSyncDiag();
     var lines = [];
-    lines.push("DIAGNOSTICS v10 role=" + rtc.role + " room=" + (sync.room || "-") +
+    lines.push("DIAGNOSTICS v11 role=" + rtc.role + " room=" + (sync.room || "-") +
       " status=" + sync.status + " transportLive=" + !!sync.transportLive +
       " received=" + !!sync.received + " viewers=" + activeViewerCount());
     lines.push("topics mqttState=" + (sync.room ? syncStateTopic() : "-") +
@@ -1261,7 +1263,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   /* ---------- Multiplayer lobby (fixed size, host-authoritative) ----------
      Host is slot 0. Lobby size is fixed at creation (2..player count);
      slots beyond the lobby size, and unclaimed slots when the host starts
-     early, are bot/host-controlled. Joiners claim one open slot; claims
+     early, are auto-playing bot. Joiners claim one open slot; claims
      and game actions travel on the actions channel and are validated by
      the host (first claim wins, sender must own the acting slot, existing
      game rules then decide legality). Anyone beyond the lobby size, or
@@ -1420,16 +1422,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.privateLastPublishAt = now;
   }
   function canActFor(pid) {
-    if (!sync.room) return true;               // offline pass-and-play
-    if (!lobbyStarted()) return false;
-    if (rtc.role === "host") return pid === 0 || isBotSlot(pid);
+    if (!sync.room) return true;               // offline pass-and-play (labelled in UI)
+    if (!lobbyStarted()) return false;         // no moves before lobby full/host start
+    // In ANY sync session a client may act ONLY for its claimed slot:
+    // host = slot 0, joiner = claimed slot, spectator = none. Bot and
+    // unclaimed slots are never manually playable by the host.
     return sync.mySlot !== null && pid === sync.mySlot;
   }
   function lobbyStartedOrOffline() { return !sync.room || lobbyStarted(); }
   function canViewHand(pid) {
-    if (!sync.room) return true;
-    if (rtc.role === "host" && isBotSlot(pid)) return true; // host runs bots
-    return sync.mySlot !== null && pid === sync.mySlot;
+    if (!sync.room) return true;               // offline pass-and-play
+    return sync.mySlot !== null && pid === sync.mySlot; // bots' hands stay private too
   }
   function sendRemoteAction(action) {
     action.v = 1; action.k = "action"; action.room = sync.room;
@@ -1444,7 +1447,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   /* Gate a game action. Returns "local" (execute here), "remote" (sent to
      host), or "block". pid = acting player. */
   function gateActor(pid, action) {
-    if (sync.executingRemote) return "local";
+    if (sync.executingRemote) return "local";  // host executing a validated remote action
+    if (sync.executingBot) {
+      // Host-internal bot auto-play only; a manual click can never set this.
+      return (rtc.role === "host" && sync.room && lobbyStarted() && isBotSlot(pid)) ? "local" : "block";
+    }
     if (!sync.room) return "local";
     if (!lobbyStarted()) {
       showToast("Lobby not started yet — waiting for players (" +
@@ -1452,8 +1459,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       return "block";
     }
     if (rtc.role === "host") {
-      if (pid === 0 || isBotSlot(pid)) return "local";
-      showToast("That's " + playerName(pid) + "'s move — they play from their device.");
+      if (pid === 0 && sync.mySlot === 0) return "local";
+      showToast(isBotSlot(pid)
+        ? (playerName(pid) + " is a bot and auto-plays — you control only " + playerName(0) + ".")
+        : ("That's " + playerName(pid) + "'s move — they play from their device. You are " + playerName(0) + "."));
       return "block";
     }
     if (sync.mySlot === null) { showToast("Spectator — claim a player slot to play."); return "block"; }
@@ -1517,11 +1526,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (rtc.role !== "host" || !sync.lobby || sync.lobby.started) return;
     sync.lobby.slots.forEach(function (sl) { if (!sl.clientId) sl.bot = true; });
     sync.lobby.started = true;
-    showToast("Lobby started — unclaimed slots are bots (host-controlled).");
+    showToast("Lobby started — unclaimed slots auto-play as bots. You control only Player 1.");
     persistSyncSession();
     publishSyncState(false);
     updateSyncUI();
     renderAll();
+    scheduleBotTurn();
   }
   /* Host: validate + execute a remote action through existing game logic. */
   function hostHandleAction(env) {
@@ -1609,6 +1619,137 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
     sync.diag.actionsApplied++;
     diagTouch();
+  }
+
+  /* ---------- Bot auto-play (host-internal, never manual) ----------
+     Bot slots (beyond lobby size, or unclaimed when host starts early)
+     are played by this logic on the host device. The host's clicks are
+     gated to slot 0 only (canActFor/gateActor); sync.executingBot is
+     set only around these programmatic calls. */
+  function botNeedsAction() {
+    if (!state || rtc.role !== "host" || !sync.room || !lobbyStarted()) return false;
+    if (state.phase === "GAME_OVER" || ui.isRolling) return false;
+    for (var i = 0; i < state.discardQueue.length; i++) {
+      if (isBotSlot(state.discardQueue[i].playerId)) return true;
+    }
+    if (state.openTrade && state.phase === "MAIN") {
+      for (var j = 0; j < state.players.length; j++) {
+        var pl = state.players[j];
+        if (pl.id !== state.openTrade.fromId && isBotSlot(pl.id) &&
+            state.openTrade.rejectedBy.indexOf(pl.id) === -1 &&
+            !state.openTrade.counters.some(function (c) { return c.fromId === pl.id; })) return true;
+      }
+    }
+    return isBotSlot(activePlayer().id);
+  }
+  function scheduleBotTurn() {
+    if (sync.botTimer || !botNeedsAction()) return;
+    sync.botTimer = setTimeout(function () {
+      sync.botTimer = null;
+      runBotStep();
+    }, 750);
+  }
+  function botVertexScore(vid) {
+    var v = state.board.vertices[vid], score = 0, seen = {};
+    v.hexes.forEach(function (hid) {
+      var h = state.board.hexes[hid];
+      if (h.number) score += (6 - Math.abs(7 - h.number));
+      if (RES_META[h.terrain] && !seen[h.terrain]) { seen[h.terrain] = 1; score += 1.5; }
+    });
+    if (v.port) score += 1;
+    return score;
+  }
+  function runBotStep() {
+    if (!botNeedsAction()) return;
+    var before = syncHash(JSON.stringify(state));
+    sync.executingBot = true;
+    try {
+      // 1) Bot discards (most abundant resource first).
+      for (var i = 0; i < state.discardQueue.length; i++) {
+        var dq = state.discardQueue[i];
+        if (!isBotSlot(dq.playerId)) continue;
+        var dp = getPlayer(dq.playerId), bestRes = null, bestN = 0;
+        RESOURCES.forEach(function (r) { if ((dp.resources[r] || 0) > bestN) { bestN = dp.resources[r]; bestRes = r; } });
+        if (bestRes) onDiscardOne(dq.playerId, bestRes);
+        return;
+      }
+      // 2) Bot trade responders decline (keeps the table moving).
+      if (state.openTrade && state.phase === "MAIN") {
+        for (var j = 0; j < state.players.length; j++) {
+          var rp = state.players[j];
+          if (rp.id !== state.openTrade.fromId && isBotSlot(rp.id) &&
+              state.openTrade.rejectedBy.indexOf(rp.id) === -1 &&
+              !state.openTrade.counters.some(function (c) { return c.fromId === rp.id; })) {
+            rejectOpenTrade(rp.id);
+            return;
+          }
+        }
+      }
+      var p = activePlayer();
+      if (!isBotSlot(p.id)) return;
+      if (state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") {
+        if (state.setupStep === "SETTLEMENT") {
+          var vs = validSettlementVertices(p.id, true).sort(function (a, b) { return botVertexScore(b) - botVertexScore(a); });
+          if (vs.length) onVertexClick(vs[0]);
+        } else {
+          var es = validRoadEdges(p.id, state.setupLastVertex);
+          if (es.length) onEdgeClick(es[Math.floor(Math.random() * es.length)]);
+        }
+        return;
+      }
+      if (state.phase === "PRE_ROLL") { triggerDiceRoll(); return; }
+      if (state.phase === "MOVE_ROBBER") {
+        var bestHex = -1, bestScore = -1;
+        state.board.hexes.forEach(function (h, hid) {
+          if (hid === state.board.robberHex) return;
+          var sc = 0;
+          h.vertices.forEach(function (vid) {
+            var v = state.board.vertices[vid];
+            if (v.owner !== null && v.owner !== p.id) sc += (v.building === "city" ? 2 : 1) * (h.number ? (6 - Math.abs(7 - h.number)) : 0);
+            if (v.owner === p.id) sc -= 3;
+          });
+          if (sc > bestScore) { bestScore = sc; bestHex = hid; }
+        });
+        if (bestHex >= 0) onHexClick(bestHex);
+        return;
+      }
+      if (state.phase === "STEAL") {
+        var targets = state.stealTargets.slice().sort(function (a, b) {
+          return totalCards(getPlayer(b).resources) - totalCards(getPlayer(a).resources);
+        });
+        if (targets.length) executeSteal(targets[0]);
+        return;
+      }
+      if (state.phase === "MAIN") {
+        if (state.freeRoadsLeft > 0) {
+          var fe = validRoadEdges(p.id, null);
+          if (fe.length) { ui.buildMode = "road"; onEdgeClick(fe[0]); return; }
+          state.freeRoadsLeft = 0; // nowhere to place; do not stall the game
+        }
+        // Build greedily: city > settlement > dev card > road, then end turn.
+        if (p.citiesLeft > 0 && hasCost(p.resources, BUILD_COSTS.city) && validCityVertices(p.id).length) {
+          ui.buildMode = "city"; onVertexClick(validCityVertices(p.id)[0]); return;
+        }
+        if (p.settlementsLeft > 0 && hasCost(p.resources, BUILD_COSTS.settlement) && validSettlementVertices(p.id, false).length) {
+          var sv = validSettlementVertices(p.id, false).sort(function (a, b) { return botVertexScore(b) - botVertexScore(a); });
+          ui.buildMode = "settlement"; onVertexClick(sv[0]); return;
+        }
+        if (hasCost(p.resources, BUILD_COSTS.dev) && state.devDeck.length) { buyDevCard(); return; }
+        if (p.roadsLeft > 0 && hasCost(p.resources, BUILD_COSTS.road) && validRoadEdges(p.id, null).length) {
+          ui.buildMode = "road"; onEdgeClick(validRoadEdges(p.id, null)[0]); return;
+        }
+        ui.buildMode = null;
+        endTurn();
+        return;
+      }
+    } finally {
+      sync.executingBot = false;
+      ui.buildMode = null;
+    }
+    // Safety: if a bot step made no progress, retry shortly rather than stall silently.
+    if (syncHash(JSON.stringify(state)) === before && botNeedsAction()) {
+      sync.botTimer = setTimeout(function () { sync.botTimer = null; runBotStep(); }, 1500);
+    }
   }
   function handleActionEnvelope(env) {
     if (!env || env.room !== sync.room) { sync.diag.rejectedRoom++; return; }
@@ -2736,6 +2877,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       sync.diag.lastHeartbeatAt = Date.now();
       if (role === "host") {
         publishSyncState("heartbeat");
+        scheduleBotTurn(); // resume/reconnect safety net
       } else {
         publishSyncPresence();
       }
@@ -2867,6 +3009,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var prevRole = rtc.role, prevRoom = sync.room;
     sync.generation++;
     if (sync.heartbeat) { clearInterval(sync.heartbeat); sync.heartbeat = null; }
+    if (sync.botTimer) { clearTimeout(sync.botTimer); sync.botTimer = null; }
+    sync.executingBot = false;
     stopNtfyTransports();
     stopPubNubTransports();
     if (typeof fetch !== "undefined" && prevRoom && clearRetained && prevRole === "host") {
@@ -2938,6 +3082,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     renderSyncModal();
   }
   function viewerJoinRoom(raw) {
+    if (sync.room) {
+      showToast(rtc.role === "host"
+        ? ("You are hosting room " + sync.room + " as " + playerName(0) + " — stop sharing before joining another lobby.")
+        : ("Already in room " + sync.room + " — disconnect before joining another lobby."));
+      return;
+    }
     var room = normalizeRoomCode(raw);
     if (room.length !== 6) { showToast("Enter the host's 6-character room code."); return; }
     sync.draftCode = room;
@@ -2995,7 +3145,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.lobby.slots.forEach(function (sl) {
       var pname = state && state.players[sl.slot] ? state.players[sl.slot].name : ("Player " + (sl.slot + 1));
       var status = sl.slot === 0 ? (rtc.role === "host" ? "✅ You (host)" : "✅ Host")
-        : sl.bot ? "🤖 Bot (host-controlled)"
+        : sl.bot ? "🤖 Bot (auto-plays)"
         : sl.clientId ? (sl.clientId === sync.clientId ? "✅ You" : "✅ Claimed")
         : "⬜ Open";
       html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;font-size:13px;">' +
@@ -3009,7 +3159,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (state && state.players.length > sync.lobby.size) {
       for (var i = sync.lobby.size; i < state.players.length; i++) {
         html += '<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:13px;">' +
-          '<span>' + esc(state.players[i].name) + '</span><span>🤖 Bot (host-controlled)</span></div>';
+          '<span>' + esc(state.players[i].name) + '</span><span>🤖 Bot (auto-plays)</span></div>';
       }
     }
     html += '</div>';
@@ -3062,7 +3212,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
           html += '<button type="button" id="copyRoomBtn" class="btn-ghost" style="width:100%; margin-bottom:8px;">Copy Room Code</button>';
           html += '<button type="button" id="hostStopBtn" class="btn-danger" style="width:100%;">Stop Sharing</button>';
         } else {
-          html += '<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Fixed lobby size (including you as Player 1). Remaining players in this game become host-controlled bots.</div>';
+          html += '<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Fixed lobby size (including you as Player 1). Remaining players in this game become auto-playing bots — you still only control Player 1.</div>';
           html += '<label style="font-size:12px;">Lobby size: <select id="lobbySizeSelect" style="padding:6px;">';
           for (var ls = 2; ls <= state.players.length; ls++) {
             html += '<option value="' + ls + '"' + (ls === state.players.length ? " selected" : "") + '>' + ls + ' players</option>';
@@ -3073,12 +3223,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         html += '</div>';
       }
 
+      if (!sync.room) {
       html += '<div class="sync-step">';
       html += '<div class="sync-step-title">JOIN: Claim a Player Slot</div>';
       html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">Enter the host\'s 6-character room code:</div>';
       html += '<input id="viewerRoomInput" class="sync-room-input" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="32" placeholder="ABC123" value="' + esc(sync.draftCode || "") + '">';
       html += '<button type="button" id="viewerJoinBtn" class="btn-gold" style="width:100%; margin-top:8px;">Join Lobby</button>';
       html += '</div>';
+      }
     }
 
     if (sync.room || sync.diag.heartbeats || sync.diag.pollCount || sync.diag.postStateCount) {
@@ -3147,6 +3299,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function createNewGame(cfg) {
+    if (sync.room && rtc.role === "viewer") {
+      showToast("Disconnect from the lobby before starting a local game.");
+      return;
+    }
     var board = generateBoard();
     var players = [];
     for (var i = 0; i < cfg.count; i++) {
@@ -3194,11 +3350,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     ui.buildMode = null;
     ui.tradeMode = null;
     if (sync.room && rtc.role === "host" && sync.lobby) {
-      var oldSlots = sync.lobby.slots;
-      sync.lobby = newLobby(Math.min(sync.lobby.size, cfg.count));
+      var oldLobby = sync.lobby;
+      sync.lobby = newLobby(Math.min(oldLobby.size, cfg.count));
+      sync.lobby.started = oldLobby.started;
       sync.lobby.slots.forEach(function (sl, i) {
-        if (oldSlots[i] && oldSlots[i].clientId) sl.clientId = oldSlots[i].clientId;
+        if (oldLobby.slots[i]) {
+          sl.clientId = oldLobby.slots[i].clientId;
+          sl.bot = !!oldLobby.slots[i].bot;
+          sl.claimedAt = oldLobby.slots[i].claimedAt;
+        }
       });
+      sync.mySlot = 0;
       persistSyncSession();
     }
     saveState();
@@ -3618,7 +3780,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       state.phase = "STEAL";
       showToast("Blocked " + label + "! Choose a player to steal from.");
       saveState(); renderAll();
-      showStealModal();
+      if (canActFor(ap.id)) showStealModal();
     } else {
       state.stealTargets = [];
       state.phase = "MAIN";
@@ -4062,15 +4224,19 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function renderBanners() {
     var html = "";
-    if (sync.room) {
-      var lobbyLabel = !sync.received && rtc.role === "viewer"
-        ? "👁 Waiting for host board (board below is NOT the host's yet)"
+    if (!sync.room) {
+      html += '<div class="ctx-banner viewer-bar"><span>Offline pass-and-play: this device controls all players — create lobby to lock per-player</span></div>';
+    } else {
+      var meLabel = rtc.role === "host" ? ("🎮 You are P1 · " + playerName(0) + " (host)")
+        : sync.mySlot !== null ? ("🎮 You are P" + (sync.mySlot + 1) + " · " + playerName(sync.mySlot))
+        : "👁 Spectator — read-only";
+      var waitLabel = !sync.received && rtc.role === "viewer"
+        ? "waiting for host board (board below is NOT the host's yet)"
         : !lobbyStarted()
-          ? "⏳ Lobby " + claimedCount() + "/" + (sync.lobby ? sync.lobby.size : "?") + " — waiting to start"
-          : rtc.role === "host" ? "🎮 Hosting — you are " + playerName(0)
-          : sync.mySlot !== null ? "🎮 You are " + playerName(sync.mySlot)
-          : "👁 Spectator — read-only";
-      html += '<div class="ctx-banner viewer-bar"><span>' + esc(lobbyLabel) + '</span><span>' +
+          ? ("Lobby " + claimedCount() + "/" + (sync.lobby ? sync.lobby.size : "?") + " — no moves until full/host starts")
+          : canActFor(activePlayer().id) ? "your move"
+          : ("waiting for " + activePlayer().name + (isBotSlot(activePlayer().id) ? " 🤖 (auto-plays)" : ""));
+      html += '<div class="ctx-banner viewer-bar"><span>' + esc(meLabel + " · " + waitLabel) + '</span><span>' +
         esc(sync.lobby ? lobbyRosterText() : "") + '</span></div>';
     }
     if (state.phase === "MOVE_ROBBER") {
@@ -4645,6 +4811,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     renderBottomDock();
     renderDrawer();
     renderTradeSheet();
+    scheduleBotTurn();
   }
 
   /* ---------- Event Delegation (Zero Inline Handlers) ---------- */
@@ -4849,6 +5016,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (btn.id === "newGameAskBtn") { $("newGameConfirm").classList.remove("hidden"); return; }
       if (btn.id === "newGameNoBtn") { $("newGameConfirm").classList.add("hidden"); return; }
       if (btn.id === "newGameYesBtn" || btn.id === "victoryNewGameBtn") {
+        if (sync.room) { showToast("Stop sharing / disconnect from the lobby before starting a new local game."); return; }
         try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
         state = null;
         closeModal();
