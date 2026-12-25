@@ -1567,6 +1567,26 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 #dicePop.landed .dice-label{animation:polishLabel .7s cubic-bezier(.22,1,.36,1) .28s both}
 @keyframes polishLabel{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){#dicePop.show .dice-stage,#dicePop.show .dice-big,#dicePop.show .dice-big .cube{animation:none!important}}
+
+/* v73 TOWARD-CAMERA POV — comets do NOT travel sideways toward each
+   other. They come in a straight line from deep background (near the
+   centre vanishing point, tiny) toward the camera, growing as they
+   approach; screen separation only widens by perspective. Trails
+   stream back into the depth toward the vanishing point. They
+   collide front-and-centre, in front of the viewer, turning purple.
+   View axis is perpendicular to the collision plane. */
+#dicePop{background:radial-gradient(ellipse 46% 38% at 50% 45%,rgba(76,29,149,.40),transparent 70%),radial-gradient(circle at 50% 45%,rgba(225,29,72,.16),transparent 34%),rgba(4,2,12,.90)}
+#dicePop.show .dice-domain{opacity:.8;animation:povRush73 2.6s cubic-bezier(.45,.02,.22,1) both}
+@keyframes povRush73{0%{opacity:0;transform:translate(-50%,-50%) scale(.18) rotate(0)}25%{opacity:.85}70%{opacity:.65;transform:translate(-50%,-50%) scale(1.15) rotate(38deg)}100%{opacity:0;transform:translate(-50%,-50%) scale(2.3) rotate(64deg)}}
+#dicePop.show .dice-stage{animation:povCam73 2.6s cubic-bezier(.45,.02,.22,1) both}
+@keyframes povCam73{0%{transform:scale(.97)}82%{transform:scale(1.02)}100%{transform:scale(1)}}
+#dicePop.show .dice-big:first-child{animation:towardCamL73 2.6s cubic-bezier(.5,.02,.25,1) both}
+#dicePop.show .dice-big:nth-child(2){animation:towardCamR73 2.6s cubic-bezier(.5,.02,.25,1) both}
+/* straight projected line from vanishing point to front-centre;
+   growth accelerates (perspective) as the die nears the camera */
+@keyframes towardCamL73{0%{opacity:0;transform:translate(min(17vw,72px),-4vh) scale(.05);filter:brightness(.7)}10%{opacity:1}30%{transform:translate(min(14.5vw,60px),-3.1vh) scale(.14);filter:brightness(.8)}55%{transform:translate(min(9.5vw,40px),-1.7vh) scale(.37);filter:brightness(.92)}72%{transform:translate(min(4.5vw,18px),-.7vh) scale(.70);filter:brightness(1.02)}82%{transform:translate(2px,0) scale(1.18);filter:brightness(1.18)}90%{transform:translate(-14px,-6px) scale(1.02);filter:brightness(1.05)}100%{opacity:1;transform:translate(0,0) scale(1);filter:brightness(1)}}
+@keyframes towardCamR73{0%{opacity:0;transform:translate(calc(-1*min(17vw,72px)),-4vh) scale(.05);filter:brightness(.7)}10%{opacity:1}30%{transform:translate(calc(-1*min(14.5vw,60px)),-3.1vh) scale(.14);filter:brightness(.8)}55%{transform:translate(calc(-1*min(9.5vw,40px)),-1.7vh) scale(.37);filter:brightness(.92)}72%{transform:translate(calc(-1*min(4.5vw,18px)),-.7vh) scale(.70);filter:brightness(1.02)}82%{transform:translate(-2px,0) scale(1.18);filter:brightness(1.18)}90%{transform:translate(14px,-6px) scale(1.02);filter:brightness(1.05)}100%{opacity:1;transform:translate(0,0) scale(1);filter:brightness(1)}}
+@media (prefers-reduced-motion:reduce){#dicePop.show .dice-stage,#dicePop.show .dice-big,#dicePop.show .dice-domain{animation:none!important}}
 </style>
 </head>
 <body>
@@ -1722,7 +1742,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v72"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v73"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -2483,10 +2503,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var radius=Math.max(5,r.width*0.42);
       var col=cometColor(side,now);
       head.hist.push({x:hx,y:hy,t:now,r:radius});
-      while(head.hist.length&&now-head.hist[0].t>640)head.hist.shift();
+      while(head.hist.length&&now-head.hist[0].t>1150)head.hist.shift();
       /* tapered ribbon tail from head history */
       for(var h=1;h<head.hist.length;h++){
-        var p0=head.hist[h-1],p1=head.hist[h],age=(now-p1.t)/640;
+        var p0=head.hist[h-1],p1=head.hist[h],age=(now-p1.t)/1150;
         var wdt=Math.max(0.4,p1.r*1.25*(1-age));
         ctx.strokeStyle=cometRgba(col,0.20*(1-age)*(1-age));
         ctx.lineWidth=wdt;ctx.lineCap="round";
@@ -2500,14 +2520,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var emitting=elapsed<2600;
       if(emitting){
         head.acc+=dt*(85+Math.min(260,speed*0.34)+radius*1.05);
-        var ux=speed>1?head.vx/speed:(side===0?1:-1), uy=speed>1?head.vy/speed:0;
+        /* v73: trail streams BACK INTO DEPTH toward the vanishing
+           point (screen centre), opposite the toward-camera flight */
+        var vpx=cometW/2-hx, vpy=cometH*0.45-hy, vpl=Math.hypot(vpx,vpy)||1;
+        var ux=vpx/vpl, uy=vpy/vpl;
         while(head.acc>=1){
           head.acc-=1;
-          var perp=(Math.random()*2-1)*radius*0.62;
-          var px=hx-ux*radius*0.35-uy*perp, py=hy-uy*radius*0.35+ux*perp;
-          var back=0.10+Math.random()*0.30, spread=(Math.random()*2-1)*95;
+          var perp=(Math.random()*2-1)*radius*0.55;
+          var px=hx+ux*radius*0.30-uy*perp, py=hy+uy*radius*0.30+ux*perp;
+          var back=130+Math.random()*300, spread=(Math.random()*2-1)*46;
           var kind=Math.random()<0.22?1:0; /* 1 = speed line */
-          cometSpawn(px,py,-head.vx*back-uy*spread,-head.vy*back+ux*spread+(Math.random()*2-1)*28,
+          cometSpawn(px,py,ux*back-uy*spread,uy*back+ux*spread,
             0.38+Math.random()*0.72,(1.4+Math.random()*3.8)*(0.45+radius/95),side,kind);
         }
       }
