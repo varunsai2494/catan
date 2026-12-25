@@ -595,34 +595,66 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .wheel-stage {
   position:relative; height:172px; overflow:hidden; touch-action:none;
   perspective:820px; perspective-origin:50% 42%; cursor:grab;
+  contain:layout paint;
 }
+/* Water shimmering under the wheel; transform-only, speeds up visually
+   (brighter) while the wheel spins. */
+.wheel-water { position:absolute; left:0; right:0; bottom:0; height:34px;
+  pointer-events:none; overflow:hidden; opacity:0.55;
+  transition:opacity 0.35s ease;
+  -webkit-mask-image:linear-gradient(180deg,transparent,#000 45%);
+  mask-image:linear-gradient(180deg,transparent,#000 45%); }
+.wheel-water::before { content:""; position:absolute; top:0; bottom:0; left:0; width:200%;
+  background:
+    repeating-radial-gradient(ellipse 46px 7px at 23px 12px, rgba(147,211,255,0.35) 0 2px, transparent 3px 46px),
+    repeating-radial-gradient(ellipse 34px 6px at 40px 24px, rgba(191,232,255,0.28) 0 2px, transparent 3px 34px),
+    linear-gradient(180deg, rgba(56,130,190,0.12), rgba(30,90,150,0.42));
+  animation:wheelWater 5.5s linear infinite; will-change:transform; }
+@keyframes wheelWater { from{transform:translateX(0)} to{transform:translateX(-50%)} }
+.wheel-stage.wheel-spinning .wheel-water { opacity:0.95; }
 .wheel-stage:active { cursor:grabbing; }
-.wheel-rim { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); pointer-events:none; }
+.wheel-rim { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+  pointer-events:none; will-change:transform; }
 .wheel-rotor { position:absolute; inset:0; transform-style:preserve-3d; }
 .wheel-card {
   position:absolute; left:50%; top:50%; width:128px; height:80px;
   margin:-40px 0 0 -64px; padding:0; border:none; background:transparent;
-  transform-style:preserve-3d; will-change:transform;
+  transform-style:preserve-3d; will-change:transform,opacity;
 }
 .wheel-card:active { transform:none; } /* JS transform wins; no press shrink */
 .wheel-paddle {
-  position:absolute; inset:0; border-radius:10px; overflow:hidden;
-  border:2px solid rgba(62,39,22,0.95);
+  position:absolute; inset:0; border-radius:12px; overflow:hidden;
+  border:4px solid #fff8ea;
+  outline:2px solid rgba(255,255,255,0.85); outline-offset:2px;
   background:
     repeating-linear-gradient(0deg, rgba(0,0,0,0.16) 0 2px, transparent 2px 16px),
     linear-gradient(180deg,#8a5a33,#6b4226 55%,#54331d);
-  box-shadow: inset 0 0 0 2px rgba(255,225,170,0.18), 0 10px 22px rgba(0,0,0,0.5);
+  box-shadow: inset 0 0 0 2px rgba(120,72,30,0.55), 0 0 0 1px rgba(62,39,22,0.9),
+    0 10px 22px rgba(0,0,0,0.5);
+  transition:border-color 0.25s ease, outline-color 0.25s ease, box-shadow 0.25s ease;
   backface-visibility:hidden;
 }
 .wheel-paddle img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0.88; }
 .wheel-paddle::after { content:""; position:absolute; inset:0;
   background:linear-gradient(180deg,rgba(255,244,214,0.10),rgba(0,0,0,0.28)); }
+.wheel-shade { position:absolute; inset:0; border-radius:12px; background:#04101e;
+  opacity:0; pointer-events:none; will-change:opacity; }
+.wheel-glow { position:absolute; inset:-22px; border-radius:50%; pointer-events:none;
+  opacity:0; will-change:opacity,transform;
+  background:radial-gradient(ellipse at center, rgba(245,185,66,0.55) 0%,
+    rgba(245,185,66,0.22) 45%, rgba(245,185,66,0) 72%); }
+.wheel-card.front .wheel-paddle { border-color:#ffffff; border-width:5px;
+  outline:3px solid rgba(255,244,214,0.98); outline-offset:3px;
+  box-shadow: inset 0 0 0 2px rgba(120,72,30,0.45), 0 0 0 1px rgba(62,39,22,0.9),
+    0 0 26px rgba(245,185,66,0.55), 0 14px 28px rgba(0,0,0,0.55); }
 .wheel-face {
   position:absolute; left:50%; top:50%; width:108px; height:66px;
   margin:-33px 0 0 -54px; border-radius:10px; pointer-events:none;
   display:flex; flex-direction:column; align-items:center; justify-content:center; gap:0;
   background:rgba(8,18,28,0.72); border:1px solid rgba(255,235,190,0.55);
   box-shadow:0 6px 16px rgba(0,0,0,0.45); transform-style:preserve-3d;
+  will-change:transform;
+  transition:border-color 0.25s ease, background-color 0.25s ease;
 }
 .wheel-face .wf-name { font-size:11px; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; color:#ffe9b8; }
 .wheel-face .wf-count { font-size:34px; line-height:1; font-weight:900; color:#fff;
@@ -630,9 +662,16 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .wheel-face .wf-sub { font-size:9.5px; font-weight:700; color:var(--muted); }
 .wheel-card.zero .wheel-face { opacity:0.55; }
 .wheel-card.front .wheel-face { border-color:var(--gold); background:rgba(8,18,28,0.82); }
-.wheel-card.count-pop .wf-count { animation:wheelPop 0.45s ease; }
-@keyframes wheelPop { 0%{transform:scale(1)} 40%{transform:scale(1.45); color:var(--gold)} 100%{transform:scale(1)} }
-.wheel-anim .wheel-card, .wheel-anim .wheel-face { transition:transform 0.45s cubic-bezier(0.22,1,0.36,1), opacity 0.3s ease; }
+.wheel-card.count-pop .wf-count { animation:wheelPop 0.6s cubic-bezier(0.34,1.56,0.64,1); }
+.wheel-card.count-pop .wheel-face { animation:wheelPopFace 0.6s cubic-bezier(0.34,1.56,0.64,1); }
+@keyframes wheelPop { 0%{transform:scale(1) translateY(0)}
+  35%{transform:scale(1.5) translateY(-3px); color:var(--gold);
+      text-shadow:0 0 18px rgba(245,185,66,0.9),0 2px 8px rgba(0,0,0,0.7)}
+  65%{transform:scale(0.94) translateY(1px)} 100%{transform:scale(1) translateY(0)} }
+@keyframes wheelPopFace { 0%{border-color:rgba(255,235,190,0.55)}
+  35%{border-color:var(--gold)} 100%{border-color:rgba(255,235,190,0.55)} }
+/* No CSS transform transitions on cards: the rAF physics loop owns every
+   frame (drag 1:1, inertia, spring snap), so nothing lags or double-eases. */
 .wheel-nav {
   position:absolute; right:2px; width:34px; height:34px; border-radius:50%;
   padding:0; font-size:14px; z-index:60; background:rgba(18,34,51,0.9);
@@ -641,8 +680,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .wheel-hint { text-align:center; font-size:10.5px; color:var(--muted); font-weight:700; }
 .ohs-wheel-toggle { padding:3px 10px; font-size:12px; border-radius:999px; flex-shrink:0; }
 @media (prefers-reduced-motion: reduce) {
-  .wheel-anim .wheel-card, .wheel-anim .wheel-face { transition:none; }
-  .wheel-card.count-pop .wf-count { animation:none; }
+  .wheel-card.count-pop .wf-count, .wheel-card.count-pop .wheel-face { animation:none; }
+  .wheel-water::before { animation:none; }
+  .wheel-paddle, .wheel-face, .wheel-water { transition:none; }
 }
 /* Confirmation sheet: preview first, nothing is final until Confirm */
 .confirm-sheet { text-align: left; }
@@ -731,6 +771,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         <circle cx="86" cy="86" r="10" fill="#3e2716" stroke="#c89b62" stroke-width="3"/>
         <circle cx="234" cy="86" r="10" fill="#3e2716" stroke="#c89b62" stroke-width="3"/>
       </svg>
+      <div class="wheel-water" aria-hidden="true"></div>
       <div class="wheel-rotor" id="wheelRotor"></div>
       <button type="button" class="wheel-nav" id="wheelPrevBtn" aria-label="Spin wheel to previous resource">▲</button>
       <button type="button" class="wheel-nav" id="wheelNextBtn" aria-label="Spin wheel to next resource">▼</button>
@@ -784,7 +825,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v24"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v25"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -5640,6 +5681,31 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
      (back paddles smaller/dimmer). Counts come only from your own slot
      (sync) or the active player (offline, PIN-locked hands stay hidden). */
   var WHEEL_R = 60, WHEEL_STEP = 72;
+  /* Physics: one rAF loop owns the wheel. Drag is 1:1 (arc length at the
+     rim: 1px of finger = 1px of paddle travel), release keeps the sampled
+     velocity with exponential friction, then an under-damped spring snaps
+     to the paddle with a slight overshoot/settle (the wooden creak).
+     Transform/opacity only per frame; DOM nodes cached, front-label and
+     class/z-index writes only when they actually change. */
+  var wheelPhys = { raf: null, vel: 0, mode: "idle", target: null,
+                    lastT: 0, front: -1, els: null };
+  var WHEEL_DRAG_DEG = 180 / (Math.PI * WHEEL_R); // deg per px, arc-true
+  function wheelReducedMotion() {
+    try { return !!(window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
+    catch (e) { return false; }
+  }
+  function wheelClampVel(v) { return Math.max(-1150, Math.min(1150, v)); }
+  // Nearest rotation equivalent to targetDeg (shortest path from fromDeg).
+  function wheelShortestTarget(fromDeg, targetDeg) {
+    return targetDeg + Math.round((fromDeg - targetDeg) / 360) * 360;
+  }
+  // One spring step (semi-implicit Euler). k/c give ~5% overshoot.
+  function wheelSpringStep(x, v, target, dt) {
+    var a = 150 * (target - x) - 17 * v;
+    v += a * dt; x += v * dt;
+    return [x, v];
+  }
   function wheelFrontIndex() {
     var i = Math.round(-ui.wheelRot / WHEEL_STEP) % RESOURCES.length;
     return (i + RESOURCES.length) % RESOURCES.length;
@@ -5656,43 +5722,170 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     rotor.innerHTML = RESOURCES.map(function (r, i) {
       return '<button type="button" class="wheel-card" data-wheel-card="' + i +
         '" data-wheel-res="' + r + '" aria-label="' + RES_META[r].name + ', 0 cards">' +
+        '<span class="wheel-glow"></span>' +
         '<span class="wheel-paddle">' +
           (typeof TERRAIN_IMG !== "undefined" && TERRAIN_IMG[r]
             ? '<img alt="" draggable="false" src="' + TERRAIN_IMG[r] + '">' : "") +
         '</span>' +
+        '<span class="wheel-shade"></span>' +
         '<span class="wheel-face"><span class="wf-name">' + RES_META[r].icon + " " +
           RES_META[r].name + '</span><span class="wf-count" data-wheel-count="' + r +
           '">0</span><span class="wf-sub">cards</span></span></button>';
     }).join("");
+    wheelPhys.els = null; wheelPhys.front = -1;
   }
-  function layoutWheel() {
+  function wheelEls() {
+    if (wheelPhys.els) return wheelPhys.els;
     var rotor = $("wheelRotor");
-    if (!rotor) return;
-    if (!rotor.children) return;
-    var front = wheelFrontIndex();
-    var spokeEls = $("wheelSpokes") ? $("wheelSpokes").children : null;
+    if (!rotor || !rotor.children || !rotor.children.length) return null;
+    var cards = [];
     for (var i = 0; i < rotor.children.length; i++) {
       var card = rotor.children[i];
+      cards.push({ card: card,
+        face: card.querySelector ? card.querySelector(".wheel-face") : null,
+        glow: card.querySelector ? card.querySelector(".wheel-glow") : null,
+        shade: card.querySelector ? card.querySelector(".wheel-shade") : null,
+        z: null });
+    }
+    var spokesEl = $("wheelSpokes");
+    wheelPhys.els = { cards: cards,
+      spokes: spokesEl ? spokesEl.children : null,
+      rim: document.querySelector ? document.querySelector(".wheel-rim") : null,
+      stage: $("wheelStage") };
+    return wheelPhys.els;
+  }
+  function updateWheelFrontLabel() {
+    if (!state) return;
+    var pid = sync.room ? sync.mySlot : activePlayer().id;
+    var p = pid !== null && pid !== undefined ? getPlayer(pid) : null;
+    if (!p || !canViewHand(pid)) return;
+    var fr = RESOURCES[wheelFrontIndex()];
+    $("wheelFrontLabel").textContent = RES_META[fr].icon + " " + RES_META[fr].name +
+      " × " + (p.resources[fr] || 0);
+  }
+  function layoutWheel() {
+    var els = wheelEls();
+    if (!els) return;
+    var front = wheelFrontIndex();
+    var frontChanged = front !== wheelPhys.front;
+    for (var i = 0; i < els.cards.length; i++) {
+      var e = els.cards[i];
       var a = i * WHEEL_STEP + ui.wheelRot;
-      var rad = a * Math.PI / 180, cos = Math.cos(rad);
-      var scale = 0.55 + 0.53 * Math.max(0, cos);       // front ~1.08, back 0.55
-      card.style.transform = "rotateX(" + a.toFixed(2) + "deg) translateZ(" +
+      var rad = a * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+      var facing = Math.max(0, cos);
+      // Smooth depth: front paddle enlarged, back paddles recede + darken
+      // (shade overlay opacity, no blur filter -> stays 60fps).
+      var scale = 0.58 + 0.52 * Math.pow(facing, 1.15);
+      e.card.style.transform = "rotateX(" + a.toFixed(2) + "deg) translateZ(" +
         WHEEL_R + "px) scale(" + scale.toFixed(3) + ")";
-      card.style.zIndex = String(20 + Math.round(cos * 10));
-      card.style.opacity = String(0.45 + 0.55 * ((cos + 1) / 2));
-      card.classList.toggle("front", i === front);
-      var face = card.querySelector(".wheel-face");
-      if (face) face.style.transform = "rotateX(" + (-a).toFixed(2) + "deg)";
+      e.card.style.opacity = (0.42 + 0.58 * ((cos + 1) / 2)).toFixed(3);
+      var z = 20 + Math.round(cos * 10);
+      if (e.z !== z) { e.z = z; e.card.style.zIndex = String(z); }
+      if (frontChanged) e.card.classList.toggle("front", i === front);
+      if (e.face) e.face.style.transform = "rotateX(" + (-a).toFixed(2) + "deg)";
+      if (e.shade) e.shade.style.opacity = ((1 - (cos + 1) / 2) * 0.5).toFixed(3);
+      if (e.glow) {
+        var g = Math.pow(facing, 4);
+        e.glow.style.opacity = g.toFixed(3);
+        e.glow.style.transform = "scale(" + (0.85 + 0.3 * g).toFixed(3) + ")";
+      }
       // Spokes follow the paddles on both wooden side rims.
       for (var sIdx = 0; sIdx < 2; sIdx++) {
-        var line = spokeEls ? spokeEls[sIdx * RESOURCES.length + i] : null;
+        var line = els.spokes ? els.spokes[sIdx * RESOURCES.length + i] : null;
         if (line) {
           var cx = sIdx ? 234 : 86;
           line.setAttribute("x2", (cx + 27 * cos).toFixed(1));
-          line.setAttribute("y2", (86 - 78 * Math.sin(rad)).toFixed(1));
+          line.setAttribute("y2", (86 - 78 * sin).toFixed(1));
         }
       }
     }
+    // Creak: the wooden frame lags a touch behind the spin and bobs as
+    // paddles pass, settling with the spring overshoot.
+    if (els.rim && els.rim.style) {
+      var sway = Math.max(-0.7, Math.min(0.7, wheelPhys.vel / 1400));
+      var bob = Math.sin(ui.wheelRot * Math.PI / 36) *
+        Math.min(1, Math.abs(wheelPhys.vel) / 500) * 1.2;
+      els.rim.style.transform = "translate(-50%, calc(-50% + " +
+        bob.toFixed(2) + "px)) rotate(" + sway.toFixed(3) + "deg)";
+    }
+    if (frontChanged) { wheelPhys.front = front; updateWheelFrontLabel(); }
+  }
+  function stopWheelAnim() {
+    if (wheelPhys.raf !== null && typeof cancelAnimationFrame === "function")
+      cancelAnimationFrame(wheelPhys.raf);
+    wheelPhys.raf = null; wheelPhys.mode = "idle"; wheelPhys.target = null;
+    wheelPhys.vel = 0;
+    var els = wheelPhys.els;
+    if (els && els.stage) els.stage.classList.remove("wheel-spinning");
+  }
+  function wheelTick(t) {
+    wheelPhys.raf = null;
+    var dt = Math.min(0.033, Math.max(0.001, (t - wheelPhys.lastT) / 1000));
+    wheelPhys.lastT = t;
+    if (wheelPhys.mode === "inertia") {
+      ui.wheelRot += wheelPhys.vel * dt;
+      wheelPhys.vel *= Math.exp(-2.1 * dt); // water/wood friction
+      if (Math.abs(wheelPhys.vel) < 80) {
+        // Hand off to the spring, aiming where momentum was taking it.
+        wheelPhys.mode = "spring";
+        wheelPhys.target = Math.round(
+          (ui.wheelRot + wheelPhys.vel * 0.16) / WHEEL_STEP) * WHEEL_STEP;
+      }
+    } else if (wheelPhys.mode === "spring") {
+      var steps = 2, h = dt / steps, r;
+      for (var i = 0; i < steps; i++) {
+        r = wheelSpringStep(ui.wheelRot, wheelPhys.vel, wheelPhys.target, h);
+        ui.wheelRot = r[0]; wheelPhys.vel = r[1];
+      }
+      if (Math.abs(wheelPhys.target - ui.wheelRot) < 0.05 &&
+          Math.abs(wheelPhys.vel) < 4) {
+        ui.wheelRot = wheelPhys.target;
+        layoutWheel(); stopWheelAnim(); return;
+      }
+    } else return;
+    layoutWheel();
+    wheelPhys.raf = requestAnimationFrame(wheelTick);
+  }
+  function startWheelAnim(mode, target, vel) {
+    if (wheelReducedMotion() ||
+        typeof requestAnimationFrame !== "function") {
+      // Reduced motion / no rAF: land exactly on the target, no spin.
+      stopWheelAnim();
+      if (target !== null && target !== undefined) ui.wheelRot = target;
+      else ui.wheelRot = Math.round(ui.wheelRot / WHEEL_STEP) * WHEEL_STEP;
+      layoutWheel(); updateWheelFrontLabel();
+      return;
+    }
+    wheelPhys.mode = mode; wheelPhys.target = target;
+    if (vel !== undefined) wheelPhys.vel = wheelClampVel(vel);
+    var els = wheelEls();
+    if (els && els.stage) els.stage.classList.add("wheel-spinning");
+    if (wheelPhys.raf === null) {
+      wheelPhys.lastT = performance.now();
+      wheelPhys.raf = requestAnimationFrame(wheelTick);
+    }
+  }
+  function spinWheelTo(rot, animate) {
+    if (animate) { startWheelAnim("spring", rot); return; }
+    stopWheelAnim();
+    ui.wheelRot = rot;
+    layoutWheel(); updateWheelFrontLabel();
+  }
+  function snapWheel() {
+    startWheelAnim("spring",
+      Math.round(ui.wheelRot / WHEEL_STEP) * WHEEL_STEP);
+  }
+  function bringWheelCardFront(i) {
+    // Shortest smooth spin that puts card i at the front (angle 0 mod 360),
+    // carrying current velocity into the spring so it never jerks.
+    startWheelAnim("spring",
+      wheelShortestTarget(ui.wheelRot, -i * WHEEL_STEP));
+  }
+  function stepWheel(dir) { // nav buttons / arrows; rapid taps accumulate
+    var base = wheelPhys.mode === "spring" && wheelPhys.target !== null
+      ? wheelPhys.target
+      : Math.round(ui.wheelRot / WHEEL_STEP) * WHEEL_STEP;
+    startWheelAnim("spring", base + dir * WHEEL_STEP);
   }
   function renderResourceWheel(pid, locked) {
     var panel = $("resourceWheel");
@@ -5700,7 +5893,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var show = ui.wheelOpen && pid !== null && pid !== undefined &&
       !locked && state && getPlayer(pid) && canViewHand(pid);
     panel.classList.toggle("hidden", !show);
-    if (!show) return;
+    if (!show) { stopWheelAnim(); return; }
     buildWheelCards();
     var p = getPlayer(pid);
     $("wheelTitle").textContent = "🎡 " + (sync.room ? "Your resources" : p.name + "'s resources") +
@@ -5737,34 +5930,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     try { localStorage.setItem("catan_wheel_open", ui.wheelOpen ? "1" : "0"); } catch (e) {}
     renderOwnHandStrip();
   }
-  function spinWheelTo(rot, animate) {
-    var stage = $("wheelStage");
-    if (stage) stage.classList.toggle("wheel-anim", !!animate);
-    ui.wheelRot = rot;
-    layoutWheel();
-    // Refresh front label / aria without rebuilding the DOM mid-spin.
-    if (state) {
-      var pid = sync.room ? sync.mySlot : activePlayer().id;
-      var p = pid !== null && pid !== undefined ? getPlayer(pid) : null;
-      if (p && canViewHand(pid)) {
-        var fr = RESOURCES[wheelFrontIndex()];
-        $("wheelFrontLabel").textContent = RES_META[fr].icon + " " + RES_META[fr].name +
-          " × " + (p.resources[fr] || 0);
-      }
-    }
-    if (animate) setTimeout(function () {
-      var st = $("wheelStage"); if (st) st.classList.remove("wheel-anim");
-    }, 480);
-  }
-  function snapWheel() {
-    spinWheelTo(Math.round(ui.wheelRot / WHEEL_STEP) * WHEEL_STEP, true);
-  }
-  function bringWheelCardFront(i) {
-    // Shortest spin that puts card i at the front (angle 0 mod 360).
-    var target = -i * WHEEL_STEP;
-    var turns = Math.round((ui.wheelRot - target) / 360);
-    spinWheelTo(target + turns * 360, true);
-  }
   function initResourceWheel() {
     try {
       var saved = localStorage.getItem("catan_wheel_open");
@@ -5773,53 +5938,67 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var stage = $("wheelStage");
     if (!stage) return;
     buildWheelCards();
-    var drag = null, inertia = null;
-    function stopInertia() { if (inertia) { cancelAnimationFrame(inertia); inertia = null; } }
+    var drag = null;
     stage.addEventListener("pointerdown", function (ev) {
       if (ev.target.closest(".wheel-nav")) return;
-      stopInertia();
-      stage.classList.remove("wheel-anim");
-      drag = { y: ev.clientY, rot: ui.wheelRot, moved: 0, lastY: ev.clientY,
-               lastT: performance.now(), vel: 0 };
+      stopWheelAnim(); // grab the wheel: it answers the finger immediately
+      var now = performance.now();
+      drag = { y: ev.clientY, rot: ui.wheelRot, moved: 0,
+               samples: [{ y: ev.clientY, t: now }] };
       try { stage.setPointerCapture(ev.pointerId); } catch (e) {}
     });
     stage.addEventListener("pointermove", function (ev) {
       if (!drag) return;
-      var dy = ev.clientY - drag.y;
+      var pt = ev;
+      if (ev.getCoalescedEvents) {
+        var coalesced = ev.getCoalescedEvents();
+        if (coalesced && coalesced.length) pt = coalesced[coalesced.length - 1];
+      }
+      var dy = pt.clientY - drag.y;
       drag.moved = Math.max(drag.moved, Math.abs(dy));
-      var now = performance.now(), dt = Math.max(1, now - drag.lastT);
-      drag.vel = (ev.clientY - drag.lastY) / dt; // px per ms
-      drag.lastY = ev.clientY; drag.lastT = now;
-      // Drag down = front paddle follows your finger down.
-      spinWheelTo(drag.rot - dy * 0.55, false);
+      var now = performance.now();
+      drag.samples.push({ y: pt.clientY, t: now });
+      while (drag.samples.length > 2 && now - drag.samples[0].t > 110)
+        drag.samples.shift();
+      // 1:1 drag: front paddle follows the finger at rim arc length.
+      ui.wheelRot = drag.rot - dy * WHEEL_DRAG_DEG;
+      wheelPhys.vel = dragVelocity(drag) * -WHEEL_DRAG_DEG * 1000;
+      layoutWheel();
     });
+    function dragVelocity(d) { // px/ms over the recent sample window
+      var a = d.samples[0], b = d.samples[d.samples.length - 1];
+      if (!a || !b || b.t - a.t < 8) return 0;
+      return (b.y - a.y) / (b.t - a.t);
+    }
     function endDrag(ev) {
       if (!drag) return;
-      var wasTap = drag.moved < 7, vel = drag.vel;
+      var wasTap = drag.moved < 7;
+      var vel = wheelClampVel(-dragVelocity(drag) * WHEEL_DRAG_DEG * 1000);
       ui.wheelSuppressClick = !wasTap;
       drag = null;
       if (wasTap) {
+        wheelPhys.vel = 0;
         var card = ev.target.closest("[data-wheel-card]");
         if (card) { bringWheelCardFront(Number(card.getAttribute("data-wheel-card"))); return; }
         snapWheel(); return;
       }
-      // Inertia, then snap to the nearest paddle.
-      var v = -vel * 0.55 * 16; // deg per frame-ish
-      (function glide() {
-        if (Math.abs(v) < 0.6) { snapWheel(); return; }
-        spinWheelTo(ui.wheelRot + v, false);
-        v *= 0.92;
-        inertia = requestAnimationFrame(glide);
-      })();
+      if (wheelReducedMotion() || Math.abs(vel) < 90) {
+        wheelPhys.vel = vel; snapWheel(); return;
+      }
+      startWheelAnim("inertia", null, vel); // friction, then spring snap
     }
     stage.addEventListener("pointerup", endDrag);
-    stage.addEventListener("pointercancel", function () { drag = null; snapWheel(); });
-    $("wheelPrevBtn").addEventListener("click", function () {
-      stopInertia(); spinWheelTo((Math.round(ui.wheelRot / WHEEL_STEP) + 1) * WHEEL_STEP, true);
+    stage.addEventListener("pointercancel", function () {
+      drag = null; wheelPhys.vel = 0; snapWheel();
     });
-    $("wheelNextBtn").addEventListener("click", function () {
-      stopInertia(); spinWheelTo((Math.round(ui.wheelRot / WHEEL_STEP) - 1) * WHEEL_STEP, true);
-    });
+    stage.addEventListener("wheel", function (ev) {
+      ev.preventDefault();
+      var impulse = -ev.deltaY * 2.2;
+      if (wheelPhys.mode === "idle") wheelPhys.vel = 0;
+      startWheelAnim("inertia", null, wheelPhys.vel + impulse);
+    }, { passive: false });
+    $("wheelPrevBtn").addEventListener("click", function () { stepWheel(1); });
+    $("wheelNextBtn").addEventListener("click", function () { stepWheel(-1); });
     $("wheelCloseBtn").addEventListener("click", function () { setWheelOpen(false); });
     stage.addEventListener("click", function (ev) {
       // Keyboard Enter/Space on a card (pointer taps handled in endDrag).
@@ -5828,8 +6007,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (card && ev.detail === 0) bringWheelCardFront(Number(card.getAttribute("data-wheel-card")));
     });
     stage.addEventListener("keydown", function (ev) {
-      if (ev.key === "ArrowDown") { ev.preventDefault(); $("wheelNextBtn").click(); }
-      if (ev.key === "ArrowUp") { ev.preventDefault(); $("wheelPrevBtn").click(); }
+      if (ev.key === "ArrowDown") { ev.preventDefault(); stepWheel(-1); }
+      if (ev.key === "ArrowUp") { ev.preventDefault(); stepWheel(1); }
     });
   }
 
