@@ -1457,6 +1457,45 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 #dicePop.settling .dice-stage{animation:fluidSettle .78s cubic-bezier(.45,.05,.3,1) both}
 @keyframes fluidSettle{0%{transform:none;opacity:1}100%{transform:translate(32vw,-36vh) scale(.16) rotate(10deg);opacity:0}}
 @media (prefers-reduced-motion:reduce){#dicePop.show .dice-big,#dicePop.show .dice-big .cube,#dicePop.show .dice-rays{animation:none!important}.dice-rays{display:none!important}.cube-face:after{transition:none}}
+
+/* v67 DICE COMETS — red/blue 3D dice are comet heads with long radiant
+   tails streaming behind them. Zoomed-out rays hand over to the tails as
+   the dice zoom in; slow 3D rotation kept; clash turns tails purple. */
+/* rays become trails: fade out earlier as comet tails take over */
+#dicePop.show .dice-rays.left{animation:cometRaysL 1.7s cubic-bezier(.45,.05,.25,1) both}
+#dicePop.show .dice-rays.right{animation:cometRaysR 1.7s cubic-bezier(.45,.05,.25,1) both}
+@keyframes cometRaysL{0%{opacity:0;transform:translate(-38vw,-50%) scale(.3,.45) rotate(-4deg)}25%{opacity:1}62%{opacity:.75;transform:translate(4vw,-50%) scale(.95,.66) rotate(-2deg)}100%{opacity:0;transform:translate(18vw,-50%) scale(1.1,.72) rotate(-1deg)}}
+@keyframes cometRaysR{0%{opacity:0;transform:translate(38vw,-50%) scale(.3,.45) rotate(4deg)}25%{opacity:1}62%{opacity:.75;transform:translate(-4vw,-50%) scale(.95,.66) rotate(2deg)}100%{opacity:0;transform:translate(-18vw,-50%) scale(1.1,.72) rotate(1deg)}}
+/* comet tail attached to each die head, streaming behind its travel */
+.dice-big:before,.dice-big:after{display:block!important;content:"";position:absolute;pointer-events:none;border-radius:0;background:none;box-shadow:none;animation:none}
+.dice-big:before{top:50%;left:auto;right:auto;bottom:auto;width:300%;height:62%;z-index:0;filter:blur(3px) drop-shadow(0 0 18px currentColor);transition:filter 1.05s ease}
+.dice-big:first-child{color:#f43f5e}
+.dice-big:nth-child(2){color:#3b82f6}
+.dice-big:first-child:before{right:52%;transform-origin:100% 50%;clip-path:polygon(100% 8%,100% 92%,62% 68%,0 50%,62% 32%);background:linear-gradient(270deg,#fff 0,#fecdd3 12%,#fb7185 34%,rgba(225,29,72,.75) 58%,rgba(136,19,55,.28) 82%,transparent 100%)}
+.dice-big:nth-child(2):before{left:52%;transform-origin:0 50%;clip-path:polygon(0 8%,0 92%,38% 68%,100% 50%,38% 32%);background:linear-gradient(90deg,#fff 0,#bfdbfe 12%,#60a5fa 34%,rgba(37,99,235,.75) 58%,rgba(23,37,84,.28) 82%,transparent 100%)}
+/* wispy sparkle streaks inside the tail */
+.dice-big:after{top:50%;left:auto;right:auto;bottom:auto;width:340%;height:96%;z-index:0;filter:blur(1px);transition:filter 1.05s ease}
+.dice-big:first-child:after{right:50%;transform-origin:100% 50%;background:repeating-linear-gradient(176deg,transparent 0 10px,rgba(255,255,255,.85) 11px 12px,rgba(251,113,133,.8) 13px 16px,transparent 17px 30px);-webkit-mask:linear-gradient(270deg,#000 0,rgba(0,0,0,.65) 45%,transparent 96%);mask:linear-gradient(270deg,#000 0,rgba(0,0,0,.65) 45%,transparent 96%)}
+.dice-big:nth-child(2):after{left:50%;transform-origin:0 50%;background:repeating-linear-gradient(184deg,transparent 0 10px,rgba(255,255,255,.85) 11px 12px,rgba(96,165,250,.8) 13px 16px,transparent 17px 30px);-webkit-mask:linear-gradient(90deg,#000 0,rgba(0,0,0,.65) 45%,transparent 96%);mask:linear-gradient(90deg,#000 0,rgba(0,0,0,.65) 45%,transparent 96%)}
+/* tail lifecycle on the same fluid timeline: grow while zooming in,
+   stream longest mid-flight, collapse into the purple clash */
+#dicePop.show .dice-big:first-child:before{animation:cometTailL 3.05s cubic-bezier(.45,.02,.22,1) both}
+#dicePop.show .dice-big:nth-child(2):before{animation:cometTailR 3.05s cubic-bezier(.45,.02,.22,1) both}
+#dicePop.show .dice-big:first-child:after{animation:cometWispL 3.05s cubic-bezier(.45,.02,.22,1) both}
+#dicePop.show .dice-big:nth-child(2):after{animation:cometWispR 3.05s cubic-bezier(.45,.02,.22,1) both}
+@keyframes cometTailL{0%{opacity:0;transform:translateY(-50%) rotate(5deg) scaleX(.35) scaleY(.5)}18%{opacity:.55}38%{opacity:1;transform:translateY(-50%) rotate(3.5deg) scaleX(.95) scaleY(.9)}58%{opacity:1;transform:translateY(-50%) rotate(2deg) scaleX(1.18) scaleY(1)}72%{opacity:.95;transform:translateY(-50%) rotate(1deg) scaleX(1.05) scaleY(.95)}79%{opacity:.8;transform:translateY(-50%) rotate(0) scaleX(.55) scaleY(.8)}90%{opacity:.35;transform:translateY(-50%) scaleX(.28) scaleY(.6)}100%{opacity:0;transform:translateY(-50%) scaleX(.12) scaleY(.45)}}
+@keyframes cometTailR{0%{opacity:0;transform:translateY(-50%) rotate(-5deg) scaleX(.35) scaleY(.5)}18%{opacity:.55}38%{opacity:1;transform:translateY(-50%) rotate(-3.5deg) scaleX(.95) scaleY(.9)}58%{opacity:1;transform:translateY(-50%) rotate(-2deg) scaleX(1.18) scaleY(1)}72%{opacity:.95;transform:translateY(-50%) rotate(-1deg) scaleX(1.05) scaleY(.95)}79%{opacity:.8;transform:translateY(-50%) rotate(0) scaleX(.55) scaleY(.8)}90%{opacity:.35;transform:translateY(-50%) scaleX(.28) scaleY(.6)}100%{opacity:0;transform:translateY(-50%) scaleX(.12) scaleY(.45)}}
+@keyframes cometWispL{0%{opacity:0;transform:translateY(-50%) rotate(6deg) scaleX(.3)}22%{opacity:.8}52%{opacity:.95;transform:translateY(-50%) rotate(2.5deg) scaleX(1.12)}76%{opacity:.7;transform:translateY(-50%) rotate(1deg) scaleX(.8)}88%{opacity:.3;transform:translateY(-50%) scaleX(.4)}100%{opacity:0;transform:translateY(-50%) scaleX(.15)}}
+@keyframes cometWispR{0%{opacity:0;transform:translateY(-50%) rotate(-6deg) scaleX(.3)}22%{opacity:.8}52%{opacity:.95;transform:translateY(-50%) rotate(-2.5deg) scaleX(1.12)}76%{opacity:.7;transform:translateY(-50%) rotate(-1deg) scaleX(.8)}88%{opacity:.3;transform:translateY(-50%) scaleX(.4)}100%{opacity:0;transform:translateY(-50%) scaleX(.15)}}
+/* radiant coma glow around the comet head (cube stays a cube) */
+.cube-scene:before{display:block!important;inset:-46%;background:radial-gradient(circle,rgba(255,255,255,.9) 0 5%,currentColor 26%,transparent 62%);opacity:.5;filter:blur(16px)}
+.dice-big:first-child .cube-scene{color:rgba(244,63,94,.75)}
+.dice-big:nth-child(2) .cube-scene{color:rgba(59,130,246,.75)}
+/* clash: tails + coma turn purple with the light */
+#dicePop.frozen .dice-big:first-child:before,#dicePop.landed .dice-big:first-child:before,#dicePop.frozen .dice-big:first-child:after,#dicePop.landed .dice-big:first-child:after{filter:blur(3px) hue-rotate(-72deg) saturate(1.25) drop-shadow(0 0 22px rgba(168,85,247,.95))}
+#dicePop.frozen .dice-big:nth-child(2):before,#dicePop.landed .dice-big:nth-child(2):before,#dicePop.frozen .dice-big:nth-child(2):after,#dicePop.landed .dice-big:nth-child(2):after{filter:blur(3px) hue-rotate(54deg) saturate(1.25) drop-shadow(0 0 22px rgba(168,85,247,.95))}
+#dicePop.frozen .cube-scene,#dicePop.landed .cube-scene{color:rgba(168,85,247,.8)}
+@media (prefers-reduced-motion:reduce){.dice-big:before,.dice-big:after,.cube-scene:before{display:none!important}}
 </style>
 </head>
 <body>
@@ -1612,7 +1651,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v66"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v67"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
