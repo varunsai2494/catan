@@ -938,7 +938,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v50"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v51"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -1311,6 +1311,19 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     return pts;
   }
 
+  // Port pill centre: edge midpoint pushed out along the edge NORMAL
+  // (perpendicular to the v1-v2 edge, away from board centre), so the
+  // pill is exactly equidistant from both port vertices. Offsetting
+  // radially from board centre skewed it toward one vertex.
+  function portPillCenter(v1, v2) {
+    var mx = (v1.x + v2.x) / 2, my = (v1.y + v2.y) / 2;
+    var ex = v2.x - v1.x, ey = v2.y - v1.y;
+    var el = Math.hypot(ex, ey) || 1;
+    var nx = -ey / el, ny = ex / el;
+    if (nx * (mx - CX) + ny * (my - CY) < 0) { nx = -nx; ny = -ny; }
+    return { x: mx + nx * 34, y: my + ny * 34, mx: mx, my: my, nx: nx, ny: ny };
+  }
+
   function generateBoard() {
     var terrains = shuffle(TERRAIN_POOL);
     var hexes = [];
@@ -1405,10 +1418,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var step = coastEdges.length / 9;
     for (var p = 0; p < 9; p++) {
       var ce = coastEdges[Math.floor(p * step) % coastEdges.length];
-      var dx = ce.mx - CX, dy = ce.my - CY;
-      var len = Math.hypot(dx, dy) || 1;
-      var px = ce.mx + (dx / len) * 26;
-      var py = ce.my + (dy / len) * 26;
+      var pc = portPillCenter(vertices[ce.edge.v1], vertices[ce.edge.v2]);
+      var px = pc.x, py = pc.y;
       var ptype = portPool[p];
       ports.push({ id: p, type: ptype, v1: ce.edge.v1, v2: ce.edge.v2, x: Math.round(px * 10) / 10, y: Math.round(py * 10) / 10 });
       vertices[ce.edge.v1].port = ptype;
@@ -6824,15 +6835,22 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
     defs += "</defs>";
 
-    // Coastal Ports
+    // Coastal Ports: pill centred equidistant between its two vertices
+    // (recomputed at render so old saves are fixed too), with clear
+    // connector lines to dock markers on both vertices.
     for (var pi = 0; pi < b.ports.length; pi++) {
       var pt = b.ports[pi];
       var v1 = b.vertices[pt.v1], v2 = b.vertices[pt.v2];
+      var pc = portPillCenter(v1, v2);
       var lbl = pt.type === "3:1" ? "3:1" : ("2:1 " + RES_META[pt.type].icon);
-      portLayer += '<line x1="' + pt.x + '" y1="' + pt.y + '" x2="' + v1.x + '" y2="' + v1.y + '" stroke="rgba(226,232,240,0.45)" stroke-width="2" stroke-dasharray="3 2"/>';
-      portLayer += '<line x1="' + pt.x + '" y1="' + pt.y + '" x2="' + v2.x + '" y2="' + v2.y + '" stroke="rgba(226,232,240,0.45)" stroke-width="2" stroke-dasharray="3 2"/>';
-      portLayer += '<rect x="' + (pt.x - 24) + '" y="' + (pt.y - 12) + '" width="48" height="24" rx="12" fill="#122f47" stroke="#a9c0cf" stroke-width="1.3"/>';
-      portLayer += '<text x="' + pt.x + '" y="' + pt.y + '" text-anchor="middle" font-size="10.5" font-weight="800" fill="#cfdde8">' + lbl + '</text>';
+      [v1, v2].forEach(function (v) {
+        portLayer += '<line x1="' + pc.x.toFixed(1) + '" y1="' + pc.y.toFixed(1) + '" x2="' + v.x + '" y2="' + v.y + '" stroke="rgba(10,30,48,0.55)" stroke-width="4.5" stroke-linecap="round"/>';
+        portLayer += '<line x1="' + pc.x.toFixed(1) + '" y1="' + pc.y.toFixed(1) + '" x2="' + v.x + '" y2="' + v.y + '" stroke="rgba(226,240,250,0.95)" stroke-width="2.2" stroke-dasharray="4 3" stroke-linecap="round"/>';
+        portLayer += '<circle cx="' + v.x + '" cy="' + v.y + '" r="5.5" fill="#122f47" stroke="#e6f0fa" stroke-width="2"/>';
+        portLayer += '<circle cx="' + v.x + '" cy="' + v.y + '" r="2" fill="#e6f0fa"/>';
+      });
+      portLayer += '<rect x="' + (pc.x - 24).toFixed(1) + '" y="' + (pc.y - 12).toFixed(1) + '" width="48" height="24" rx="12" fill="#122f47" stroke="#e6f0fa" stroke-width="1.6"/>';
+      portLayer += '<text x="' + pc.x.toFixed(1) + '" y="' + pc.y.toFixed(1) + '" text-anchor="middle" dominant-baseline="central" font-size="10.5" font-weight="800" fill="#eaf3fb">' + lbl + '</text>';
     }
 
     // Valid Placement Highlights (only the player who may act)
