@@ -142,7 +142,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .sb-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 3px; }
 .sb-name { display: flex; align-items: center; gap: 5px; font-weight: 700; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-vp { font-weight: 800; font-size: 12.5px; color: var(--gold); white-space: nowrap; }
-.sb-meta { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--muted); gap: 4px; }
+ .sb-meta { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--muted); gap: 4px; }
+.sb-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin-top: 1px; }
+.sb-stat { text-align: center; font-size: 10px; font-weight: 700; color: #cbd5e1; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; padding: 2px 1px; white-space: nowrap; }
+.sb-stat b { color: #fff; font-size: 11px; }
+.sb-stat.held { color: #fde68a; border-color: rgba(245,185,66,0.45); background: rgba(245,185,66,0.14); }
+.sb-devtypes { margin-top: 3px; font-size: 9.5px; font-weight: 700; color: #fde68a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-vp small { font-size: 9px; font-weight: 700; color: var(--muted); }
 .sb-badges { display: flex; gap: 3px; margin-top: 2px; flex-wrap: wrap; }
 .mini-badge {
   font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 999px;
@@ -824,7 +830,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v27"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v28"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -5536,13 +5542,27 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function renderScoreboard() {
+    // Minimized top player view: dev cards held (count only for others;
+    // own types as tiny icons), knights opened, longest-road length/holder,
+    // public VP for others, private/total VP for you. Never reveals another
+    // player's dev types or hidden VP (canSeePrivateVP gate).
+    var DEV_MINI = [
+      ["knight", "⚔", "Knight"], ["vp", "🏆", "Victory Point"],
+      ["road_building", "🛣", "Road Building"],
+      ["year_of_plenty", "🌾", "Year of Plenty"], ["monopoly", "🎩", "Monopoly"]
+    ];
     var html = "";
     for (var i = 0; i < state.players.length; i++) {
       var p = state.players[i];
       var isTurn = (i === state.turnIndex);
       var isView = (ui.drawerPlayerId === p.id);
+      var mine = canSeePrivateVP(p.id);
       var vp = displayVP(p.id); // own total (incl. hidden), others public
-      var cards = effectiveCardCount(p); // actual in-hand, incl. cards still to discard
+      var cards = effectiveCardCount(p);
+      var devHeld = typeof p.devCount === "number" ? p.devCount : (p.devCards || []).length;
+      var roadLen = calcPlayerLongestRoad(p.id);
+      var hasLR = state.longestRoadOwner === p.id;
+      var hasLA = state.largestArmyOwner === p.id;
       var discardNeed = 0;
       for (var d = 0; d < state.discardQueue.length; d++) {
         if (state.discardQueue[d].playerId === p.id) discardNeed = state.discardQueue[d].needed;
@@ -5552,13 +5572,26 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       html += '<div class="sb-name"><span class="turn-dot" style="background:' + colorHex(p.color) + '"></span>' + esc(p.name) +
         (sync.room && sync.mySlot === p.id ? ' (you)' : '') +
         (sync.room && isBotSlot(p.id) ? ' 🤖' : '') + '</div>';
-      html += '<div class="sb-vp">' + vp + ' VP' +
-        (canSeePrivateVP(p.id) && calcHiddenVP(p.id) > 0 ? ' 🔒' : '') +
-        '</div></div>';
-      html += '<div class="sb-meta"><span>🃏' + cards + ' · ⚔' + p.knightsPlayed + '</span><span>🏠' + p.settlementsLeft + ' 🏙' + p.citiesLeft + ' 🛣' + p.roadsLeft + '</span></div>';
+      html += '<div class="sb-vp" title="' + (mine ? "Your total VP incl. hidden" : "Public VP") + '">' + vp + ' VP' +
+        (mine ? ' 🔒 <small>total</small>' : ' <small>pub</small>') + '</div></div>';
+      html += '<div class="sb-stats">' +
+        '<span class="sb-stat" title="Resource cards">🃏 <b>' + cards + '</b></span>' +
+        '<span class="sb-stat" title="Development cards held">🎴 <b>' + devHeld + '</b></span>' +
+        '<span class="sb-stat' + (hasLA ? " held" : "") + '" title="Knights opened' + (hasLA ? " · Largest Army +2" : "") + '">⚔ <b>' + p.knightsPlayed + '</b></span>' +
+        '<span class="sb-stat' + (hasLR ? " held" : "") + '" title="Longest road length' + (hasLR ? " · Longest Road +2" : "") + '">🛣 <b>' + roadLen + '</b></span>' +
+        '</div>';
+      if (mine && (p.devCards || []).length) {
+        var counts = {};
+        for (var k = 0; k < p.devCards.length; k++) counts[p.devCards[k].type] = (counts[p.devCards[k].type] || 0) + 1;
+        var parts = [];
+        for (var m = 0; m < DEV_MINI.length; m++) {
+          if (counts[DEV_MINI[m][0]]) parts.push('<span title="' + DEV_MINI[m][2] + '">' + DEV_MINI[m][1] + '×' + counts[DEV_MINI[m][0]] + '</span>');
+        }
+        if (parts.length) html += '<div class="sb-devtypes">🎴 ' + parts.join(" · ") + '</div>';
+      }
       var badges = "";
-      if (state.longestRoadOwner === p.id) badges += '<span class="mini-badge">🛣 LR +2</span>';
-      if (state.largestArmyOwner === p.id) badges += '<span class="mini-badge">⚔ LA +2</span>';
+      if (hasLR) badges += '<span class="mini-badge">🛣 Longest Road +2</span>';
+      if (hasLA) badges += '<span class="mini-badge">⚔ Largest Army +2</span>';
       if (discardNeed > 0) badges += '<span class="mini-badge red">Discard ' + discardNeed + '</span>';
       if (badges) html += '<div class="sb-badges">' + badges + '</div>';
       html += '</div>';
