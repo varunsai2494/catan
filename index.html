@@ -454,7 +454,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   border-radius: 10px; padding: 9px; margin-top: 8px; display: flex; flex-direction: column; gap: 8px;
 }
 
-/* WebRTC Live Sync */
+/* Live Sync (MQTT room code) */
 .sync-btn { display: flex; align-items: center; gap: 4px; padding: 5px 9px; font-size: 12px; font-weight: 800; border-radius: 8px; }
 .sync-btn.live { background: rgba(16, 185, 129, 0.2); border-color: rgba(16, 185, 129, 0.55); color: #6ee7b7; }
 .sync-btn.viewer { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.55); color: #7dd3fc; }
@@ -469,6 +469,18 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   border-radius: 12px; padding: 10px; margin-bottom: 10px;
 }
 .sync-step-title { font-size: 12px; font-weight: 800; color: var(--sky); margin-bottom: 6px; }
+.sync-room-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 40px; font-weight: 900; letter-spacing: 8px; text-align: center;
+  padding: 10px 0 6px; color: var(--gold); user-select: text; -webkit-user-select: text;
+}
+.sync-room-input {
+  width: 100%; background: #0a1520; color: #e2e8f0; text-align: center;
+  border: 1px solid var(--border); border-radius: 10px; padding: 12px 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 26px; font-weight: 800; letter-spacing: 6px; text-transform: uppercase;
+  user-select: text; -webkit-user-select: text;
+}
 .peer-pill {
   display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px;
   border-radius: 999px; font-size: 11px; font-weight: 700;
@@ -506,7 +518,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       <span>Skip passwords for now (open hands with 1 tap)</span>
     </label>
     <button type="button" id="startGameBtn" class="btn-emerald" style="width:100%; padding:12px; font-size:15px;">Start Game</button>
-    <button type="button" id="joinViewerSetupBtn" class="btn-ghost" style="width:100%; margin-top:8px; padding:10px; font-size:13px;">📡 Join Existing Game as Live Viewer (WebRTC)</button>
+    <button type="button" id="joinViewerSetupBtn" class="btn-ghost" style="width:100%; margin-top:8px; padding:10px; font-size:13px;">📡 Join Existing Game as Live Viewer (Room Code)</button>
   </div>
 </div>
 
@@ -864,180 +876,380 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   };
 
 
-  /* ---------- 100% Offline WebRTC Peer-to-Peer Live Sync ---------- */
+  /* ---------- Live Sync via MQTT over Secure WebSocket (room code) ---------- */
+  /* Manual WebRTC SDP exchange failed across NATs (no usable relay), so sync
+     now goes through public MQTT brokers over wss:// (port 443/8084/8884/8081),
+     which works across different networks with no port forwarding. Host and
+     viewer connect to ALL brokers in parallel and publish/subscribe on each,
+     so they meet as long as any one broker is reachable from both devices.
+     The host publishes the full state as a retained message, so a viewer who
+     joins late (or reloads) gets the current board immediately. Anyone who
+     knows the 6-character room code can view the board, so treat it like a
+     password. If the MQTT library CDN is unreachable, the game itself is
+     unaffected: sync simply reports an error and pass-and-play continues. */
+  var SYNC_BROKERS = [
+    "wss://broker.emqx.io:8084/mqtt",
+    "wss://broker.hivemq.com:8884/mqtt",
+    "wss://mqtt.eclipseprojects.io:443/mqtt",
+    "wss://test.mosquitto.org:8081/mqtt"
+  ];
+  var SYNC_CDNS = [
+    "https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js",
+    "https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js",
+    "https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js"
+  ];
+  var SYNC_ROOM_KEY = "catan_sync_room_v1";
   var rtc = {
     role: "host",          // 'host' | 'viewer'
-    peers: [],             // Host: [{ id, pc, dc, status }]
-    pendingPc: null,       // Host: RTCPeerConnection awaiting answer
-    pendingDc: null,
-    pendingOfferCode: "",
-    viewerPc: null,        // Viewer: RTCPeerConnection
-    viewerDc: null,
-    viewerAnswerCode: "",
-    viewerConnected: false,
-    nextPeerId: 1
+    viewerConnected: false
+  };
+  var sync = {
+    clients: [],           // one MQTT client per broker
+    room: "",
+    status: "idle",        // idle | connecting | live | error
+    hostId: syncRandomId(),
+    clientId: syncRandomId(),
+    seq: 0,
+    lastSeq: -1,
+    lastHostId: "",
+    received: false,       // viewer: at least one state applied
+    viewers: {},           // host: viewer clientId -> last presence timestamp
+    heartbeat: null,
+    libPromise: null,
+    generation: 0,         // invalidates stale async connects after stop/restart
+    draftCode: "",
+    announced: false
   };
 
-  function encodeSdp(desc) {
-    return btoa(unescape(encodeURIComponent(JSON.stringify({ t: desc.type, s: desc.sdp }))));
+  function syncRandomId() {
+    var out = "";
+    var chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+    try {
+      var buf = new Uint8Array(10);
+      (window.crypto || window.msCrypto).getRandomValues(buf);
+      for (var i = 0; i < buf.length; i++) out += chars[buf[i] % chars.length];
+      return out;
+    } catch (e) {
+      for (var j = 0; j < 10; j++) out += chars[Math.floor(Math.random() * chars.length)];
+      return out;
+    }
   }
-  function decodeSdp(code) {
-    var obj = JSON.parse(decodeURIComponent(escape(atob(code.trim()))));
-    if (!obj || !obj.t || !obj.s) throw new Error("Invalid WebRTC code");
-    return new RTCSessionDescription({ type: obj.t, sdp: obj.s });
+  function generateRoomCode() {
+    // 6 chars, no ambiguous 0/O/1/I/L; 32^6 ~= 1e9 combinations.
+    var chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    var out = "";
+    try {
+      var buf = new Uint8Array(6);
+      (window.crypto || window.msCrypto).getRandomValues(buf);
+      for (var i = 0; i < 6; i++) out += chars[buf[i] % chars.length];
+    } catch (e) {
+      for (var j = 0; j < 6; j++) out += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return out;
   }
-  function waitIceComplete(pc) {
-    return new Promise(function (resolve) {
-      if (pc.iceGatheringState === "complete") { resolve(); return; }
-      var done = false;
-      function finish() { if (!done) { done = true; resolve(); } }
-      pc.addEventListener("icegatheringstatechange", function () {
-        if (pc.iceGatheringState === "complete") finish();
-      });
-      setTimeout(finish, 8000);
-    });
+  function normalizeRoomCode(raw) {
+    var t = String(raw || "").toUpperCase();
+    var idx = t.indexOf("CATAN-SYNC-");
+    if (idx >= 0) t = t.slice(idx + 11);
+    return t.replace(/[^A-Z0-9]/g, "").slice(0, 6);
   }
-
-  function activeViewerCount() {
+  function syncStateTopic() { return "catan-sync-" + sync.room + "/state"; }
+  function syncPresenceTopic(id) { return "catan-sync-" + sync.room + "/presence/" + id; }
+  function syncConnectedCount() {
     var c = 0;
-    for (var i = 0; i < rtc.peers.length; i++) {
-      if (rtc.peers[i].dc && rtc.peers[i].dc.readyState === "open") c++;
+    for (var i = 0; i < sync.clients.length; i++) if (sync.clients[i].connected) c++;
+    return c;
+  }
+  function activeViewerCount() {
+    var now = Date.now(), c = 0;
+    for (var id in sync.viewers) {
+      if (!Object.prototype.hasOwnProperty.call(sync.viewers, id)) continue;
+      if (now - sync.viewers[id] > 50000) { delete sync.viewers[id]; }
+      else c++;
     }
     return c;
   }
+  function syncModalOpen() {
+    var b = $("modalBackdrop"), box = $("modalBox");
+    return !!(b && box && !b.classList.contains("hidden") && box.querySelector("[data-sync-modal]"));
+  }
+  function updateSyncUI() {
+    renderSyncButton();
+    if (syncModalOpen()) renderSyncModal();
+  }
+  function copyTextToClipboard(text, doneMsg) {
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); showToast(doneMsg); }
+      catch (e) { showToast("Copy failed — code is " + text); }
+      document.body.removeChild(ta);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { showToast(doneMsg); }, fallback);
+    } else fallback();
+  }
 
-  function broadcastStateToPeers() {
-    if (rtc.role !== "host" || !state) return;
-    var payload = JSON.stringify({ type: "STATE_SYNC", state: state });
-    for (var i = 0; i < rtc.peers.length; i++) {
-      var p = rtc.peers[i];
-      if (p.dc && p.dc.readyState === "open") {
-        try { p.dc.send(payload); } catch (e) {}
+  function loadMqttLib() {
+    if (window.mqtt && window.mqtt.connect) return Promise.resolve(window.mqtt);
+    if (sync.libPromise) return sync.libPromise;
+    sync.libPromise = new Promise(function (resolve, reject) {
+      var i = 0;
+      function tryNext() {
+        if (window.mqtt && window.mqtt.connect) { resolve(window.mqtt); return; }
+        if (i >= SYNC_CDNS.length) { sync.libPromise = null; reject(new Error("MQTT library unreachable (offline?)")); return; }
+        var script = document.createElement("script");
+        var settled = false;
+        var timer = setTimeout(function () { if (!settled) { settled = true; i++; tryNext(); } }, 10000);
+        script.src = SYNC_CDNS[i];
+        script.async = true;
+        script.onload = function () {
+          if (settled) return; settled = true; clearTimeout(timer);
+          if (window.mqtt && window.mqtt.connect) resolve(window.mqtt);
+          else { i++; tryNext(); }
+        };
+        script.onerror = function () {
+          if (settled) return; settled = true; clearTimeout(timer);
+          i++; tryNext();
+        };
+        document.head.appendChild(script);
+      }
+      tryNext();
+    });
+    return sync.libPromise;
+  }
+
+  function publishSyncState() {
+    if (rtc.role !== "host" || !sync.room || !state) return;
+    sync.seq++;
+    var payload = JSON.stringify({
+      type: "STATE_SYNC", room: sync.room, hostId: sync.hostId,
+      seq: sync.seq, sentAt: Date.now(), state: state
+    });
+    for (var i = 0; i < sync.clients.length; i++) {
+      var c = sync.clients[i];
+      if (c.connected) {
+        try { c.publish(syncStateTopic(), payload, { qos: 1, retain: true }); } catch (e) {}
+      }
+    }
+  }
+  function broadcastStateToPeers() { publishSyncState(); }
+
+  function publishSyncPresence() {
+    if (rtc.role !== "viewer" || !sync.room) return;
+    for (var i = 0; i < sync.clients.length; i++) {
+      var c = sync.clients[i];
+      if (c.connected) {
+        try { c.publish(syncPresenceTopic(sync.clientId), "1", { qos: 0, retain: true }); } catch (e) {}
       }
     }
   }
 
-  function hostCreateOffer() {
-    if (typeof RTCPeerConnection === "undefined") {
-      showToast("WebRTC is not supported in this browser.");
-      return;
+  function endSyncClients() {
+    for (var i = 0; i < sync.clients.length; i++) {
+      try { sync.clients[i].end(true); } catch (e) {}
     }
-    if (rtc.pendingPc) { try { rtc.pendingPc.close(); } catch (e) {} }
-    var pc = new RTCPeerConnection({ iceServers: [{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"},{urls:"turn:openrelay.metered.ca:80",username:"openrelayproject",credential:"openrelayproject"},{urls:"turn:openrelay.metered.ca:443",username:"openrelayproject",credential:"openrelayproject"},{urls:"turn:openrelay.metered.ca:443?transport=tcp",username:"openrelayproject",credential:"openrelayproject"}] });
-    var dc = pc.createDataChannel("catan-sync", { ordered: true });
-    rtc.pendingPc = pc;
-    rtc.pendingDc = dc;
-    rtc.pendingOfferCode = "Generating invite code…";
-    renderSyncModal();
+    sync.clients = [];
+  }
 
-    var pid = rtc.nextPeerId++;
-    dc.onopen = function () {
-      rtc.peers.push({ id: pid, pc: pc, dc: dc, status: "connected" });
-      if (rtc.pendingPc === pc) { rtc.pendingPc = null; rtc.pendingDc = null; rtc.pendingOfferCode = ""; }
-      broadcastStateToPeers();
-      showToast("Viewer #" + pid + " connected!");
-      renderSyncButton();
-      if (!$("modalBackdrop").classList.contains("hidden")) renderSyncModal();
-    };
-    dc.onclose = function () {
-      rtc.peers = rtc.peers.filter(function (x) { return x.id !== pid; });
-      renderSyncButton();
-      if (!$("modalBackdrop").classList.contains("hidden")) renderSyncModal();
-    };
+  function startSync(role, room) {
+    var gen = ++sync.generation;
+    if (sync.heartbeat) { clearInterval(sync.heartbeat); sync.heartbeat = null; }
+    endSyncClients();
+    rtc.role = role;
+    rtc.viewerConnected = false;
+    sync.room = room;
+    sync.status = "connecting";
+    sync.received = false;
+    sync.lastSeq = -1;
+    sync.lastHostId = "";
+    sync.viewers = {};
+    sync.announced = false;
+    try { localStorage.setItem(SYNC_ROOM_KEY, JSON.stringify({ role: role, room: room })); } catch (e) {}
+    updateSyncUI();
 
-    pc.createOffer().then(function (offer) {
-      return pc.setLocalDescription(offer);
-    }).then(function () {
-      return waitIceComplete(pc);
-    }).then(function () {
-      rtc.pendingOfferCode = encodeSdp(pc.localDescription);
-      renderSyncModal();
+    loadMqttLib().then(function (mqttLib) {
+      if (gen !== sync.generation) return;
+      SYNC_BROKERS.forEach(function (url, brokerIdx) {
+        if (gen !== sync.generation) return;
+        var client;
+        try {
+          client = mqttLib.connect(url, {
+            clientId: "catan-" + role + "-" + sync.clientId + "-" + brokerIdx,
+            clean: true,
+            connectTimeout: 9000,
+            reconnectPeriod: 3000,
+            keepalive: 30,
+            will: role === "viewer"
+              ? { topic: syncPresenceTopic(sync.clientId), payload: "", qos: 0, retain: true }
+              : { topic: syncStateTopic(), payload: "", qos: 1, retain: true }
+          });
+        } catch (e) { return; }
+        sync.clients.push(client);
+
+        client.on("connect", function () {
+          if (gen !== sync.generation) { try { client.end(true); } catch (e) {} return; }
+          sync.status = "live";
+          if (role === "host") {
+            try { client.subscribe("catan-sync-" + sync.room + "/presence/+", { qos: 0 }); } catch (e) {}
+            publishSyncState();
+          } else {
+            try { client.subscribe(syncStateTopic(), { qos: 1 }); } catch (e) {}
+            publishSyncPresence();
+          }
+          if (!sync.announced) {
+            sync.announced = true;
+            showToast(role === "host"
+              ? ("Sharing live — room code " + sync.room)
+              : ("Joined room " + sync.room + " — waiting for host board…"));
+          }
+          updateSyncUI();
+        });
+
+        client.on("message", function (topic, message) {
+          if (gen !== sync.generation) return;
+          var text = "";
+          try { text = message.toString(); } catch (e) { return; }
+          if (role === "host") {
+            var parts = topic.split("/");
+            var vid = parts[parts.length - 1];
+            var before = activeViewerCount();
+            if (text) sync.viewers[vid] = Date.now();
+            else delete sync.viewers[vid];
+            if (activeViewerCount() !== before) updateSyncUI();
+            return;
+          }
+          if (!text) return; // retained state cleared (host stopped)
+          var msg;
+          try { msg = JSON.parse(text); } catch (e) { return; }
+          if (!msg || msg.type !== "STATE_SYNC" || !msg.state) return;
+          if (msg.room && msg.room !== sync.room) return;
+          // Same update arrives once per broker; apply each seq only once.
+          if (msg.hostId === sync.lastHostId && typeof msg.seq === "number" && msg.seq <= sync.lastSeq) return;
+          var normalized = normalizeState(msg.state);
+          if (!normalized) return;
+          sync.lastHostId = msg.hostId || "";
+          sync.lastSeq = (typeof msg.seq === "number") ? msg.seq : sync.lastSeq;
+          state = normalized;
+          var first = !sync.received;
+          sync.received = true;
+          rtc.viewerConnected = true;
+          if (first) { showToast("Connected to Host! Live syncing…"); closeModal(); }
+          renderAll();
+        });
+
+        function onDown() {
+          if (gen !== sync.generation) return;
+          if (syncConnectedCount() === 0 && sync.status === "live") {
+            sync.status = "connecting";
+            if (role === "viewer") rtc.viewerConnected = false;
+            updateSyncUI();
+            renderAll();
+          }
+        }
+        client.on("close", onDown);
+        client.on("offline", onDown);
+        client.on("error", function () { /* other brokers / auto-reconnect carry on */ });
+      });
+
+      sync.heartbeat = setInterval(function () {
+        if (gen !== sync.generation) return;
+        if (role === "host") {
+          var before = activeViewerCount();
+          publishSyncState(); // also restores retained state after any broker drop
+          if (activeViewerCount() !== before) updateSyncUI();
+        } else {
+          publishSyncPresence();
+        }
+      }, 15000);
     }).catch(function (err) {
-      showToast("Offer error: " + err.message);
+      if (gen !== sync.generation) return;
+      sync.status = "error";
+      showToast("Sync unavailable: " + err.message);
+      updateSyncUI();
     });
   }
 
-  function hostAcceptAnswer(answerCode) {
-    if (!rtc.pendingPc) { showToast("Generate an Invite Code first."); return; }
-    try {
-      var desc = decodeSdp(answerCode);
-      rtc.pendingPc.setRemoteDescription(desc).then(function () {
-        showToast("Connecting to viewer…");
-      }).catch(function (err) {
-        showToast("Invalid Join Code: " + err.message);
-      });
-    } catch (e) {
-      showToast("Invalid Join Code format.");
+  function stopSync(clearRetained) {
+    sync.generation++;
+    if (sync.heartbeat) { clearInterval(sync.heartbeat); sync.heartbeat = null; }
+    if (clearRetained && rtc.role === "host" && sync.room) {
+      for (var i = 0; i < sync.clients.length; i++) {
+        var c = sync.clients[i];
+        if (c.connected) {
+          try { c.publish(syncStateTopic(), "", { qos: 1, retain: true }); } catch (e) {}
+        }
+      }
+      var clients = sync.clients;
+      sync.clients = [];
+      setTimeout(function () {
+        for (var j = 0; j < clients.length; j++) { try { clients[j].end(true); } catch (e) {} }
+      }, 350);
+    } else {
+      endSyncClients();
     }
-  }
-
-  function viewerAcceptOffer(offerCode) {
-    if (typeof RTCPeerConnection === "undefined") {
-      showToast("WebRTC is not supported in this browser.");
-      return;
+    if (rtc.role === "viewer" && sync.room) {
+      // Best-effort presence clear; the MQTT will also clears it on drop.
+      sync.viewers = {};
     }
-    if (rtc.viewerPc) { try { rtc.viewerPc.close(); } catch (e) {} }
-    var pc = new RTCPeerConnection({ iceServers: [{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"},{urls:"turn:openrelay.metered.ca:80",username:"openrelayproject",credential:"openrelayproject"},{urls:"turn:openrelay.metered.ca:443",username:"openrelayproject",credential:"openrelayproject"},{urls:"turn:openrelay.metered.ca:443?transport=tcp",username:"openrelayproject",credential:"openrelayproject"}] });
-    rtc.viewerPc = pc;
-    rtc.viewerAnswerCode = "Generating join code…";
-    rtc.viewerConnected = false;
-    renderSyncModal();
-
-    pc.ondatachannel = function (ev) {
-      var dc = ev.channel;
-      rtc.viewerDc = dc;
-      dc.onopen = function () {
-        rtc.role = "viewer";
-        rtc.viewerConnected = true;
-        rtc.viewerAnswerCode = "";
-        showToast("Connected to Host! Live syncing…");
-        closeModal();
-        renderAll();
-      };
-      dc.onmessage = function (msgEv) {
-        try {
-          var msg = JSON.parse(msgEv.data);
-          if (msg && msg.type === "STATE_SYNC" && msg.state) {
-            state = normalizeState(msg.state);
-            renderAll();
-          }
-        } catch (e) {}
-      };
-      dc.onclose = function () {
-        rtc.viewerConnected = false;
-        showToast("Disconnected from Host.");
-        renderSyncButton();
-      };
-    };
-
-    try {
-      var offerDesc = decodeSdp(offerCode);
-      pc.setRemoteDescription(offerDesc).then(function () {
-        return pc.createAnswer();
-      }).then(function (ans) {
-        return pc.setLocalDescription(ans);
-      }).then(function () {
-        return waitIceComplete(pc);
-      }).then(function () {
-        rtc.viewerAnswerCode = encodeSdp(pc.localDescription);
-        renderSyncModal();
-      }).catch(function (err) {
-        showToast("Join error: " + err.message);
-      });
-    } catch (e) {
-      showToast("Invalid Invite Code format.");
-    }
-  }
-
-  function disconnectViewerMode() {
-    if (rtc.viewerPc) { try { rtc.viewerPc.close(); } catch (e) {} }
-    rtc.viewerPc = null;
-    rtc.viewerDc = null;
-    rtc.viewerConnected = false;
     rtc.role = "host";
+    rtc.viewerConnected = false;
+    sync.room = "";
+    sync.status = "idle";
+    sync.received = false;
+    sync.viewers = {};
+    try { localStorage.removeItem(SYNC_ROOM_KEY); } catch (e) {}
+  }
+
+  function hostStartSharing() {
+    if (!state) { showToast("Start a game first, then share it."); return; }
+    var room = (rtc.role === "host" && sync.room) ? sync.room : generateRoomCode();
+    startSync("host", room);
+    renderSyncModal();
+  }
+  function hostStopSharing() {
+    stopSync(true);
+    showToast("Stopped sharing.");
+    renderSyncButton();
+    renderSyncModal();
+  }
+  function viewerJoinRoom(raw) {
+    var room = normalizeRoomCode(raw);
+    if (room.length !== 6) { showToast("Enter the host's 6-character room code."); return; }
+    sync.draftCode = room;
+    startSync("viewer", room);
+    renderSyncModal();
+  }
+  function disconnectViewerMode() {
+    stopSync(false);
     showToast("Exited Viewer Mode.");
     closeModal();
     renderAll();
+  }
+  function resumeSyncOnBoot() {
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(SYNC_ROOM_KEY) || "null"); } catch (e) {}
+    if (!saved || !saved.room || normalizeRoomCode(saved.room).length !== 6) return;
+    if (saved.role === "viewer") startSync("viewer", normalizeRoomCode(saved.room));
+    else if (saved.role === "host" && state) startSync("host", normalizeRoomCode(saved.room));
+  }
+
+  function syncStatusText() {
+    if (sync.status === "error") return "⚠ Sync unavailable — check internet, then try again.";
+    if (sync.status === "connecting") return "Connecting… (needs internet)";
+    if (sync.status === "live") {
+      if (rtc.role === "viewer") {
+        return sync.received
+          ? "● Live — mirroring the host board."
+          : "● Connected — waiting for the host board. Check the code and that the host is sharing.";
+      }
+      var n = activeViewerCount();
+      return "● Live — " + n + " viewer" + (n === 1 ? "" : "s") + " connected.";
+    }
+    return "";
   }
 
   function renderSyncButton() {
@@ -1046,58 +1258,54 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (rtc.role === "viewer") {
       btn.className = "sync-btn viewer";
       btn.textContent = rtc.viewerConnected ? "👁 Live" : "👁 Offline";
-    } else {
+    } else if (sync.room) {
       var n = activeViewerCount();
-      btn.className = "sync-btn" + (n > 0 ? " live" : "");
-      btn.textContent = n > 0 ? ("📡 " + n + " Live") : "📡 Sync";
+      btn.className = "sync-btn" + (sync.status === "live" ? " live" : "");
+      btn.textContent = "📡 " + sync.room + (n > 0 ? (" · " + n + "👁") : "");
+    } else {
+      btn.className = "sync-btn";
+      btn.textContent = "📡 Sync";
     }
   }
 
   function renderSyncModal() {
-    var html = '<h3 class="modal-title">📡 Live Peer Sync (WebRTC)</h3>';
-    if (rtc.role === "viewer" && rtc.viewerConnected) {
-      html += '<div class="notice-box" style="margin-bottom:12px;">You are connected as a <strong>Live Viewer</strong>. All board, dice, robber, and scoreboard updates from the Host appear automatically.</div>';
-      html += '<button type="button" id="exitViewerBtn" class="btn-danger" style="width:100%; margin-bottom:8px;">Disconnect Viewer</button>';
-      html += '<button type="button" id="closeModalBtn" class="btn-ghost" style="width:100%;">Close</button>';
-      openModal(html);
-      return;
-    }
+    var existing = $("viewerRoomInput");
+    if (existing) sync.draftCode = existing.value;
+    var html = '<div data-sync-modal="1"><h3 class="modal-title">📡 Live Sync (Room Code)</h3>';
+    html += '<p style="margin:0 0 10px; font-size:12px; color:var(--muted);">Works across different networks — no copy-pasting long codes. Needs internet on both devices. Anyone with the room code can view this board (including hands), so share it only with your players.</p>';
 
-    var n = activeViewerCount();
-    html += '<p style="margin:0 0 10px; font-size:12px; color:var(--muted);">100% offline peer-to-peer sync. Works over Wi-Fi or a phone hotspot with zero internet.</p>';
-
-    if (state) {
+    if (rtc.role === "viewer") {
       html += '<div class="sync-step">';
-      html += '<div class="sync-step-title">HOST: Share This Board (' + n + ' viewer' + (n === 1 ? '' : 's') + ' connected)</div>';
-      if (n > 0) {
-        html += '<div style="margin-bottom:8px; display:flex; gap:5px; flex-wrap:wrap;">' +
-          rtc.peers.map(function (p) { return '<span class="peer-pill">● Viewer #' + p.id + '</span>'; }).join("") + '</div>';
+      html += '<div class="sync-step-title">VIEWER: Room ' + esc(sync.room) + '</div>';
+      html += '<div style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
+      html += '<button type="button" id="exitViewerBtn" class="btn-danger" style="width:100%;">Disconnect Viewer</button>';
+      html += '</div>';
+    } else {
+      if (state) {
+        html += '<div class="sync-step">';
+        html += '<div class="sync-step-title">HOST: Share This Board</div>';
+        if (sync.room) {
+          html += '<div style="font-size:11px; color:var(--muted);">Tell your players this room code:</div>';
+          html += '<div class="sync-room-code">' + esc(sync.room) + '</div>';
+          html += '<div style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
+          html += '<button type="button" id="copyRoomBtn" class="btn-ghost" style="width:100%; margin-bottom:8px;">Copy Room Code</button>';
+          html += '<button type="button" id="hostStopBtn" class="btn-danger" style="width:100%;">Stop Sharing</button>';
+        } else {
+          html += '<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Create a room code, then players join with just that code on their own device.</div>';
+          html += '<button type="button" id="hostStartBtn" class="btn-primary" style="width:100%;">Create Room Code &amp; Start Sharing</button>';
+        }
+        html += '</div>';
       }
-      html += '<button type="button" id="hostGenOfferBtn" class="btn-primary" style="width:100%; margin-bottom:8px;">+ Generate Viewer Invite Code</button>';
-      if (rtc.pendingOfferCode) {
-        html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">1. Copy &amp; send this Invite Code to the viewer:</div>';
-        html += '<textarea id="hostOfferBox" class="sync-textarea" readonly>' + esc(rtc.pendingOfferCode) + '</textarea>';
-        html += '<button type="button" id="copyOfferBtn" class="btn-ghost" style="width:100%; margin:6px 0 10px; font-size:12px;">Copy Invite Code</button>';
-        html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">2. Paste the viewer\'s Join Code back here:</div>';
-        html += '<textarea id="hostAnswerInput" class="sync-textarea" placeholder="Paste viewer Join Code here…"></textarea>';
-        html += '<button type="button" id="hostConnectBtn" class="btn-emerald" style="width:100%; margin-top:6px;">Connect Viewer</button>';
-      }
+
+      html += '<div class="sync-step">';
+      html += '<div class="sync-step-title">VIEWER: Join a Host\'s Board</div>';
+      html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">Enter the host\'s 6-character room code:</div>';
+      html += '<input id="viewerRoomInput" class="sync-room-input" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="32" placeholder="ABC123" value="' + esc(sync.draftCode || "") + '">';
+      html += '<button type="button" id="viewerJoinBtn" class="btn-gold" style="width:100%; margin-top:8px;">Join Room</button>';
       html += '</div>';
     }
 
-    html += '<div class="sync-step">';
-    html += '<div class="sync-step-title">VIEWER: Join a Host\'s Board</div>';
-    html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">1. Paste the Host\'s Invite Code:</div>';
-    html += '<textarea id="viewerOfferInput" class="sync-textarea" placeholder="Paste Host Invite Code here…"></textarea>';
-    html += '<button type="button" id="viewerGenAnswerBtn" class="btn-gold" style="width:100%; margin-top:6px;">Generate Join Code</button>';
-    if (rtc.viewerAnswerCode) {
-      html += '<div style="font-size:11px; color:var(--muted); margin:8px 0 4px;">2. Copy &amp; send this Join Code back to the Host:</div>';
-      html += '<textarea id="viewerAnswerBox" class="sync-textarea" readonly>' + esc(rtc.viewerAnswerCode) + '</textarea>';
-      html += '<button type="button" id="copyAnswerBtn" class="btn-emerald" style="width:100%; margin-top:6px;">Copy Join Code</button>';
-    }
-    html += '</div>';
-
-    html += '<button type="button" id="closeModalBtn" class="btn-ghost" style="width:100%;">Close</button>';
+    html += '<button type="button" id="closeModalBtn" class="btn-ghost" style="width:100%;">Close</button></div>';
     openModal(html);
   }
 
@@ -2741,25 +2949,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var btn = ev.target.closest("button");
       if (!btn) return;
       if (btn.id === "closeModalBtn") { closeModal(); return; }
-      if (btn.id === "hostGenOfferBtn") { hostCreateOffer(); return; }
-      if (btn.id === "copyOfferBtn") {
-        var ob = $("hostOfferBox");
-        if (ob) { ob.select(); try { navigator.clipboard.writeText(ob.value); } catch (e) { document.execCommand("copy"); } showToast("Invite Code copied!"); }
+      if (btn.id === "hostStartBtn") { hostStartSharing(); return; }
+      if (btn.id === "hostStopBtn") { hostStopSharing(); return; }
+      if (btn.id === "copyRoomBtn") {
+        if (sync.room) copyTextToClipboard(sync.room, "Room code copied!");
         return;
       }
-      if (btn.id === "hostConnectBtn") {
-        var ai = $("hostAnswerInput");
-        if (ai && ai.value.trim()) hostAcceptAnswer(ai.value); else showToast("Paste the viewer's Join Code first.");
-        return;
-      }
-      if (btn.id === "viewerGenAnswerBtn") {
-        var oi = $("viewerOfferInput");
-        if (oi && oi.value.trim()) viewerAcceptOffer(oi.value); else showToast("Paste the Host's Invite Code first.");
-        return;
-      }
-      if (btn.id === "copyAnswerBtn") {
-        var ab = $("viewerAnswerBox");
-        if (ab) { ab.select(); try { navigator.clipboard.writeText(ab.value); } catch (e) { document.execCommand("copy"); } showToast("Join Code copied!"); }
+      if (btn.id === "viewerJoinBtn") {
+        var ri = $("viewerRoomInput");
+        viewerJoinRoom(ri ? ri.value : "");
         return;
       }
       if (btn.id === "exitViewerBtn") { disconnectViewerMode(); return; }
@@ -2800,9 +2998,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
     });
 
+    $("modalBox").addEventListener("keydown", function (ev) {
+      if (ev.target && ev.target.id === "viewerRoomInput" && ev.key === "Enter") {
+        ev.preventDefault();
+        viewerJoinRoom(ev.target.value);
+      }
+    });
+
     // Boot
     state = loadState();
     renderAll();
+    resumeSyncOnBoot();
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", bootApp);
