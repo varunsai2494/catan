@@ -280,8 +280,24 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   45% { transform: scale(1.38) translateY(-14px); }
   100% { transform: scale(1) translateY(0); }
 }
-.robber-aura { animation: auraPulse 1.6s ease-in-out infinite; }
-@keyframes auraPulse { 0%,100% { opacity: 0.45; r: 22; } 50% { opacity: 0.85; r: 27; } }
+.robber-aura { animation: auraPulse 2.4s ease-in-out infinite; }
+@keyframes auraPulse { 0%,100% { opacity: 0.55; } 50% { opacity: 1; } }
+/* Idle float: figure bobs, ground shadow shrinks/fades in counter-phase */
+.robber-bob { animation: robberBob 2.4s ease-in-out infinite; }
+@keyframes robberBob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2.6px); } }
+.robber-shadow {
+  transform-box: fill-box; transform-origin: center;
+  animation: robberShadow 2.4s ease-in-out infinite;
+}
+@keyframes robberShadow {
+  0%,100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.86); opacity: 0.72; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .robber-bob, .robber-shadow, .robber-aura,
+  #robberToken.hopping .robber-inner, .blocked-border { animation: none; }
+  #robberToken { transition: none; }
+}
 .shockwave {
   fill: none; stroke: #ef4444; stroke-width: 4; opacity: 0; pointer-events: none;
 }
@@ -888,7 +904,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v37"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v38"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -3925,8 +3941,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   /* ---------- Confirmation: preview first, final only on Confirm ----
      Every consequential user action (placement, road, robber, steal,
-     dev buy/play, trades, roll, end turn) stops here first with a
+     dev buy/play, trades) stops here first with a
      plain-language preview of cost/effect and a board highlight.
+     Rolling the dice and ending the turn are exempt (immediate).
      Cancel/Change returns to exactly where the user was (build mode,
      trade sheet selection and steal picker all survive). Remote
      actions are sent to the host ONLY after Confirm. Host execution
@@ -4537,15 +4554,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function triggerDiceRoll() {
     if (!state || state.phase !== "PRE_ROLL" || ui.isRolling) return;
-    if (needsConfirm() && canActFor(activePlayer().id)) {
-      askConfirm("Roll the dice?",
-        activePlayer().name + " rolls. A 7 means discards over 7 cards, " +
-        "then the robber moves and steals. Any other number pays the " +
-        "settlements/cities on that number (robber hex pays nothing).",
-        "Confirm roll", null,
-        function () { triggerDiceRoll(); });
-      return;
-    }
+    // No confirmation for rolling (user, 2026-12-25): tap = immediate roll.
     if (gateActor(activePlayer().id, { type: "roll" }) !== "local") return;
     ui.isRolling = true;
     var d1 = Math.floor(Math.random() * 6) + 1;
@@ -5066,17 +5075,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (state.freeRoadsLeft > 0 && canActFor(activePlayer().id)) {
       showToast("Place your remaining free Road Building road first."); return;
     }
-    if (needsConfirm() && canActFor(activePlayer().id)) {
-      var nextP = state.players[(state.turnIndex + 1) % state.players.length];
-      askConfirm("End " + activePlayer().name + "'s turn?",
-        "Turn " + state.turnNumber + " ends" +
-        (state.openTrade ? " and the open trade offer is cancelled" : "") +
-        ". Next: " + nextP.name + " rolls. You can't build or trade " +
-        "again until your next turn.",
-        "Confirm end turn", null,
-        function () { endTurn(); });
-      return;
-    }
+    // No confirmation for ending the turn (user, 2026-12-25): immediate.
     if (gateActor(activePlayer().id, { type: "endTurn" }) !== "local") return;
     if (state.freeRoadsLeft > 0) { showToast("Place your remaining free Road Building road first."); return; }
     state.openTrade = null;
@@ -6346,6 +6345,16 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     d += '<radialGradient id="tokenGrad" cx="0.38" cy="0.3" r="0.95">' +
       '<stop offset="0" stop-color="#e7dcbf"/><stop offset="0.68" stop-color="#d6c49c"/>' +
       '<stop offset="1" stop-color="#b9a276"/></radialGradient>';
+    // Robber pawn: lit-from-upper-left volumes (cloak / hood / plinth).
+    d += '<radialGradient id="robberBody" cx="0.34" cy="0.22" r="0.95">' +
+      '<stop offset="0" stop-color="#66727f"/><stop offset="0.42" stop-color="#333c49"/>' +
+      '<stop offset="0.78" stop-color="#1a212c"/><stop offset="1" stop-color="#0d1219"/></radialGradient>';
+    d += '<radialGradient id="robberFace" cx="0.42" cy="0.3" r="0.9">' +
+      '<stop offset="0" stop-color="#2c3542"/><stop offset="0.6" stop-color="#141a23"/>' +
+      '<stop offset="1" stop-color="#070b10"/></radialGradient>';
+    d += '<linearGradient id="robberBase" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#4b5665"/><stop offset="0.45" stop-color="#2b333f"/>' +
+      '<stop offset="1" stop-color="#121922"/></linearGradient>';
     d += '<radialGradient id="oceanGrad" cx="0.5" cy="0.42" r="0.85">' +
       '<stop offset="0" stop-color="#4f7d9c"/><stop offset="0.55" stop-color="#38607e"/>' +
       '<stop offset="1" stop-color="#23465e"/></radialGradient>';
@@ -6598,8 +6607,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         hexLayer += pipDots;
         if (isRobber) {
           hexLayer += '<line x1="' + (tx - 12) + '" y1="' + (ty - 12) + '" x2="' + (tx + 12) + '" y2="' + (ty + 12) + '" stroke="#a83226" stroke-width="3.2" stroke-linecap="round"/>';
-          hexLayer += '<rect x="' + (h.x - 11) + '" y="' + (h.y - 51.5) + '" width="62" height="15" rx="7.5" fill="rgba(122,38,30,0.95)" stroke="rgba(255,240,224,0.75)" stroke-width="1"/>';
-          hexLayer += '<text x="' + (h.x + 20) + '" y="' + (h.y - 44) + '" text-anchor="middle" font-size="8" font-weight="800" letter-spacing="0.6" fill="#fff6ea">BLOCKED</text>';
         }
       } else {
         hexLayer += '<circle cx="' + tx + '" cy="' + (ty + 2.2) + '" r="14.5" fill="rgba(24,26,20,0.40)"/>';
@@ -6607,8 +6614,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         hexLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="11.6" fill="none" stroke="rgba(122,92,42,0.65)" stroke-width="1"/>';
         hexLayer += '<path d="M' + (tx - 7.5) + ' ' + (ty + 4) + ' Q' + tx + ' ' + (ty - 5) + ' ' + (tx + 7.5) + ' ' + (ty + 4) + '" fill="none" stroke="#7a5c2a" stroke-width="1.8" stroke-linecap="round"/>';
         if (isRobber) {
-          hexLayer += '<rect x="' + (h.x - 11) + '" y="' + (h.y - 51.5) + '" width="62" height="15" rx="7.5" fill="rgba(122,38,30,0.95)" stroke="rgba(255,240,224,0.75)" stroke-width="1"/>';
-          hexLayer += '<text x="' + (h.x + 20) + '" y="' + (h.y - 44) + '" text-anchor="middle" font-size="8" font-weight="800" letter-spacing="0.6" fill="#fff6ea">BLOCKED</text>';
         }
       }
       var labelW = Math.min(80, Math.max(52, tileLabel.length * 5.6 + 20));
@@ -6692,17 +6697,47 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
     }
 
-    // Animated Robber Pawn
+    // Robber pawn: centered in the hex (number token top-left, accent
+    // badge top-right and terrain label below all stay clear). 3D look
+    // from lit gradients, side shade, rim highlight, plinth + ground
+    // shadow; BLOCKED ribbon sits on the plinth front. pointer-events
+    // none via #robberToken, so hex taps pass straight through.
     var rh = b.hexes[b.robberHex];
-    var rx = rh.x + 30, ry = rh.y - 26;
+    var rx = rh.x, ry = rh.y - 1;
     var robberLayer =
       '<g id="robberToken" class="' + (ui.robberHop ? "hopping" : "") + '" style="transform:translate(' + rx + 'px,' + ry + 'px)">' +
-        '<circle class="shockwave ' + (ui.robberHop ? "boom" : "") + '" cx="0" cy="4" r="12"/>' +
-        '<circle class="robber-aura" cx="0" cy="2" r="22" fill="rgba(239,68,68,0.45)"/>' +
-        '<g class="robber-inner">' +
-          '<path d="M-11,16 C-11,4 -6,-1 0,-1 C6,-1 11,4 11,16 Z" fill="#111827" stroke="#cfd8e2" stroke-width="2.2"/>' +
-          '<circle cx="0" cy="-9" r="7.5" fill="#111827" stroke="#cfd8e2" stroke-width="2.2"/>' +
-        '</g>' +
+        '<circle class="shockwave ' + (ui.robberHop ? "boom" : "") + '" cx="0" cy="8" r="12"/>' +
+        '<ellipse class="robber-aura" cx="0" cy="23" rx="25" ry="7.5" fill="rgba(220,60,45,0.30)"/>' +
+        '<ellipse class="robber-shadow" cx="1.5" cy="24.5" rx="19" ry="5.4" fill="rgba(4,8,12,0.50)"/>' +
+        '<ellipse class="robber-shadow" cx="1" cy="24" rx="13" ry="3.8" fill="rgba(4,8,12,0.45)"/>' +
+        '<g class="robber-inner"><g class="robber-bob">' +
+          // Plinth: side wall + lit top ellipse = pawn base with depth.
+          '<path d="M-17,18 L17,18 L14.5,25 Q0,29 -14.5,25 Z" fill="url(#robberBase)" stroke="#090e14" stroke-width="1.4"/>' +
+          '<ellipse cx="0" cy="18" rx="17" ry="4.6" fill="#525e6d" stroke="#090e14" stroke-width="1.2"/>' +
+          '<ellipse cx="-3" cy="17.2" rx="10" ry="2.6" fill="rgba(255,255,255,0.20)"/>' +
+          // Cloak body, right-side shade, left rim light, fold lines.
+          '<path d="M0,-24 C9,-24 13,-16 13.5,-8 C16,2 17,10 16,18.5 Q0,23 -16,18.5 C-17,10 -16,2 -13.5,-8 C-13,-16 -9,-24 0,-24 Z" ' +
+            'fill="url(#robberBody)" stroke="rgba(232,238,244,0.85)" stroke-width="1.5"/>' +
+          '<path d="M0,-24 C9,-24 13,-16 13.5,-8 C16,2 17,10 16,18.5 Q8,21 0,21.5 Z" fill="rgba(0,0,0,0.30)"/>' +
+          '<path d="M-10.5,-15 C-13,-6 -13.2,5 -11.5,14" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="2.6" stroke-linecap="round"/>' +
+          '<path d="M-6,2 C-6.5,8 -6.5,13 -5.5,18 M6.5,2 C7,8 7,13 6,18" fill="none" stroke="rgba(0,0,0,0.38)" stroke-width="1.6" stroke-linecap="round"/>' +
+          // Hood opening: dark face void, glowing eyes, hood rim.
+          '<ellipse cx="0" cy="-12.5" rx="8.6" ry="9.8" fill="url(#robberFace)" stroke="rgba(255,255,255,0.28)" stroke-width="1.2"/>' +
+          '<path d="M-8.6,-14 Q0,-24.5 8.6,-14" fill="none" stroke="#79858f" stroke-width="2.6" stroke-linecap="round"/>' +
+          '<path d="M-6.5,-19.5 Q-2,-22.5 2.5,-21.5" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="1.8" stroke-linecap="round"/>' +
+          '<circle cx="-3.2" cy="-12.5" r="2.7" fill="rgba(248,113,113,0.35)"/>' +
+          '<circle cx="3.2" cy="-12.5" r="2.7" fill="rgba(248,113,113,0.35)"/>' +
+          '<circle cx="-3.2" cy="-12.5" r="1.35" fill="#fca5a5"/>' +
+          '<circle cx="3.2" cy="-12.5" r="1.35" fill="#fca5a5"/>' +
+          // Sash + clasp across the cloak.
+          '<path d="M-13.5,5 Q0,9.5 13.5,5 L13.8,10.5 Q0,15 -13.8,10.5 Z" fill="#7f1d1d" stroke="rgba(255,220,200,0.35)" stroke-width="0.8"/>' +
+          '<circle cx="0" cy="8.2" r="2.7" fill="#d8b25c" stroke="#6b4e12" stroke-width="1"/>' +
+          '<circle cx="-0.8" cy="7.4" r="0.9" fill="rgba(255,255,255,0.75)"/>' +
+        '</g></g>' +
+        // BLOCKED ribbon integrated on the plinth front (not floating
+        // over the tile edge / accent badge as before).
+        '<rect x="-24" y="19" width="48" height="9.5" rx="4.75" fill="rgba(122,38,30,0.97)" stroke="rgba(255,240,224,0.85)" stroke-width="1"/>' +
+        '<text x="0.4" y="23.9" text-anchor="middle" dominant-baseline="central" font-size="7" font-weight="800" letter-spacing="0.9" fill="#fff6ea">BLOCKED</text>' +
       '</g>';
 
     // Last-event highlight: where the robber/build just landed.
