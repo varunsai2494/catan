@@ -124,14 +124,16 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .top-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .icon-btn { padding: 5px 9px; font-size: 14px; border-radius: 8px; }
 
-/* Public Scoreboard Strip */
+/* Public Scoreboard: compact overlay over the top of the map */
 #scoreboard {
-  display: flex; gap: 6px; padding: 6px 8px; overflow-x: auto; flex-shrink: 0;
-  background: rgba(11, 22, 34, 0.72); border-bottom: 1px solid var(--border); z-index: 25;
+  position: absolute; top: 6px; left: 6px; right: 6px; z-index: 25;
+  display: flex; gap: 6px; padding: 0; overflow-x: auto;
+  pointer-events: none;
 }
+#scoreboard .sb-card { pointer-events: auto; box-shadow: 0 6px 18px rgba(0,0,0,0.45); backdrop-filter: blur(6px); }
 #scoreboard::-webkit-scrollbar { display: none; }
 .sb-card {
-  flex: 1; min-width: 112px; background: rgba(18, 34, 51, 0.88);
+  flex: 1; min-width: 104px; background: rgba(13, 27, 42, 0.86);
   border: 1.5px solid var(--border); border-radius: 10px; padding: 5px 7px;
   cursor: pointer; transition: border-color 0.15s, background 0.15s;
 }
@@ -182,6 +184,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .board-stage {
   position: relative; flex: 1; min-height: 0; width: 100%;
   display: flex; align-items: center; justify-content: center; overflow: hidden;
+  padding-top: 56px;
 }
 #boardSvg {
   width: 100%; height: 100%; max-width: 640px; max-height: 620px; display: block;
@@ -545,6 +548,48 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   background: rgba(14, 116, 144, 0.35); border-bottom: 1px solid rgba(56, 189, 248, 0.45); color: #bae6fd;
 }
 
+
+/* Event banner: what just happened (robber / steal / dev / build / trade) */
+.ctx-banner.event {
+  background: linear-gradient(90deg, rgba(88,60,16,0.96), rgba(62,44,18,0.96));
+  border-bottom: 1px solid rgba(245,185,66,0.65); color: #fef3c7;
+  animation: eventIn 0.35s cubic-bezier(0.22,1,0.36,1);
+}
+.ctx-banner.event.robber-ev { background: linear-gradient(90deg, rgba(127,29,29,0.96), rgba(88,28,28,0.96)); border-bottom-color:#f87171; color:#fee2e2; }
+.ctx-banner.event.dev-ev { background: linear-gradient(90deg, rgba(49,46,129,0.96), rgba(30,27,75,0.96)); border-bottom-color:#818cf8; color:#e0e7ff; }
+@keyframes eventIn { from { transform: translateY(-100%); opacity: 0.4; } to { transform: translateY(0); opacity: 1; } }
+.event-dismiss { padding: 2px 8px; font-size: 12px; flex-shrink: 0; }
+/* Own-hand strip: your cards at a glance, tap for full hand */
+#ownHandStrip {
+  flex-shrink: 0; display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; background: rgba(11,22,34,0.96);
+  border-top: 1px solid var(--border); cursor: pointer; z-index: 34;
+  overflow-x: auto; white-space: nowrap;
+}
+#ownHandStrip::-webkit-scrollbar { display: none; }
+.ohs-who { font-weight: 800; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.ohs-res { display: flex; gap: 5px; }
+.ohs-chip {
+  display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px;
+  border-radius: 999px; background: rgba(255,255,255,0.06);
+  border: 1px solid var(--border); font-weight: 800; font-size: 12.5px;
+}
+.ohs-chip.zero { opacity: 0.38; }
+.ohs-meta { margin-left: auto; font-size: 11.5px; color: var(--muted); font-weight: 700; }
+/* Confirmation sheet: preview first, nothing is final until Confirm */
+.confirm-sheet { text-align: left; }
+.confirm-kicker { font-size: 10.5px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; color: var(--gold); margin-bottom: 4px; }
+.confirm-detail {
+  background: rgba(255,255,255,0.045); border: 1px solid var(--border);
+  border-radius: 12px; padding: 11px 12px; font-size: 13.5px; line-height: 1.45; margin-bottom: 6px;
+}
+.confirm-note { font-size: 11.5px; color: var(--muted); margin-bottom: 12px; }
+.confirm-actions { display: flex; gap: 8px; }
+.confirm-actions button { flex: 1; padding: 13px 10px; font-size: 15px; font-weight: 800; border-radius: 12px; }
+.confirm-preview-ring { animation: buildPulse 0.9s ease-in-out infinite; }
+.event-ring { animation: eventRing 1.2s ease-in-out infinite; }
+@keyframes eventRing { 0%,100% { stroke-opacity: 0.95; } 50% { stroke-opacity: 0.35; } }
+.ctx-banner.viewer-bar { padding: 4px 10px; font-size: 11px; }
 </style>
 </head>
 <body>
@@ -591,13 +636,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     </div>
   </header>
 
-  <section id="scoreboard" aria-label="Public Scoreboard"></section>
   <section id="bannerStack"></section>
 
   <main class="board-stage">
+    <section id="scoreboard" aria-label="Public Scoreboard"></section>
     <svg id="boardSvg" viewBox="0 0 600 580" xmlns="http://www.w3.org/2000/svg"></svg>
     <div id="mapTurnWidget"></div>
   </main>
+
+  <section id="ownHandStrip" aria-label="Your hand"></section>
 
   <nav id="stickyActionBar" aria-label="Current action">
     <div class="sab-phase">
@@ -643,7 +690,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v19"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v20"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -939,7 +986,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     tradeWant: emptyHand(),
     discardSelection: null, // {pid, cards:emptyHand()} local selection, never synced
     discardAutoTimer: null,
-    pendingBuild: null      // {kind:'edge'|'vertex', id, mode, at} remote build awaiting host state
+    pendingBuild: null,     // {kind:'edge'|'vertex', id, mode, at} remote build awaiting host state
+    pendingConfirm: null,   // {title, detail, confirmLabel, preview, onConfirm, onCancel}
+    confirmBypass: false,   // true only while executing a confirmed action
+    dismissedEventId: null  // lastEvent id the user dismissed locally
   };
 
 
@@ -1443,6 +1493,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var pub = JSON.parse(JSON.stringify(state));
     pub.devDeckCount = (state.devDeck || []).length;
     pub.devDeck = [];
+    if (pub.lastEvent) delete pub.lastEvent.detailBySlot; // card types stay private
     pub.log = sanitizePublicLog(pub.log);
     pub.players = pub.players.map(function (pl) {
       return {
@@ -1468,7 +1519,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         resourceCount: pl.resourceCount,
         devCards: JSON.parse(JSON.stringify(pl.devCards || [])),
         devCount: pl.devCount,
-        notices: (pl.notices || []).slice()
+        notices: (pl.notices || []).slice(),
+        // Personalized last-event detail (e.g. which card was stolen)
+        // for THIS slot only; public state carries count-only text.
+        event: (state.lastEvent && state.lastEvent.detailBySlot &&
+                state.lastEvent.detailBySlot[slot])
+          ? { id: state.lastEvent.id, detail: state.lastEvent.detailBySlot[slot] }
+          : null
       }
     };
   }
@@ -1482,7 +1539,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var pl = getPlayer(sync.mySlot);
     if (!pl) return false;
     var before = JSON.stringify([pl.resources, pl.resourceCount,
-      pl.devCards, pl.devCount, pl.notices]);
+      pl.devCards, pl.devCount, pl.notices, sync.privateEvent || null]);
     var priv = sync.privateData.player || {};
     if (priv.resources && typeof priv.resources === "object") {
       pl.resources = cloneHand(priv.resources);
@@ -1493,8 +1550,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     pl.devCards = JSON.parse(JSON.stringify(priv.devCards || []));
     pl.devCount = pl.devCards.length;
     pl.notices = (priv.notices || []).slice();
+    sync.privateEvent = priv.event || null;
     var changed = JSON.stringify([pl.resources, pl.resourceCount,
-      pl.devCards, pl.devCount, pl.notices]) !== before;
+      pl.devCards, pl.devCount, pl.notices, sync.privateEvent || null]) !== before;
     if (changed) sync.diag.privateApplied++;
     return changed;
   }
@@ -1726,8 +1784,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         case "declineCounter": declineCounterOffer(env.counterFromId); break;
         case "cancelTrade":
           if (state.openTrade && state.openTrade.fromId === pid) {
+            addEvent("trade", playerName(pid) + " cancelled the open trade offer.",
+              { actorId: pid });
             state.openTrade = null;
-            addLog(playerName(pid) + " cancelled the open trade.");
             saveState(); renderAll();
           }
           break;
@@ -3460,6 +3519,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function normalizeState(raw) {
     if (!raw || !raw.board || !Array.isArray(raw.players) || raw.players.length < 2) return null;
     raw.log = asArr(raw.log);
+    if (!raw.lastEvent || typeof raw.lastEvent !== "object" || !raw.lastEvent.text) raw.lastEvent = null;
     if (!isFinite(Number(raw.turnNumber)) || Number(raw.turnNumber) < 1) raw.turnNumber = 1;
     raw.turnNumber = Math.floor(Number(raw.turnNumber));
     raw.devDeck = asArr(raw.devDeck);
@@ -3522,6 +3582,114 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (state.log.length > 60) state.log.length = 60;
   }
 
+  /* ---------- Events: make every consequential action visible ----------
+     state.lastEvent is synced in the public state (count-only text:
+     "X stole 1 card from Y", "X bought a Development Card"). Card
+     TYPES go only in detailBySlot, which publicStateForSync strips;
+     the thief/victim/buyer receive theirs on their private channel
+     (host reads its own slot directly). Offline pass-and-play shows
+     the public text; the type is in that player's private notices. */
+  function hexLabel(hid) {
+    var h = state && state.board.hexes[hid];
+    if (!h) return "a hex";
+    return h.terrain === "desert" ? "Desert"
+      : (RES_META[h.terrain].name + " " + h.number);
+  }
+  function vertexLabel(vid) {
+    var v = state && state.board.vertices[vid];
+    if (!v) return "that spot";
+    return v.hexes.map(hexLabel).join(" / ");
+  }
+  function edgeLabel(eid) {
+    var e = state && state.board.edges[eid];
+    if (!e) return "that edge";
+    var seen = {}, parts = [];
+    [e.v1, e.v2].forEach(function (vid) {
+      state.board.vertices[vid].hexes.forEach(function (hid) {
+        if (!seen[hid]) { seen[hid] = 1; parts.push(hexLabel(hid)); }
+      });
+    });
+    return parts.join(" / ");
+  }
+  function addEvent(kind, text, opts) {
+    if (!state) return;
+    opts = opts || {};
+    state.lastEvent = {
+      id: Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36),
+      kind: kind, text: text,
+      actorId: (opts.actorId === undefined ? null : opts.actorId),
+      targetId: (opts.targetId === undefined ? null : opts.targetId),
+      hexId: (opts.hexId === undefined ? null : opts.hexId),
+      vertexId: (opts.vertexId === undefined ? null : opts.vertexId),
+      edgeId: (opts.edgeId === undefined ? null : opts.edgeId),
+      detailBySlot: opts.detailBySlot || null,
+      ts: Date.now(), turn: state.turnNumber
+    };
+    addLog(text);
+  }
+  function personalizedEventText() {
+    var ev = state && state.lastEvent;
+    if (!ev) return "";
+    if (sync.room && sync.mySlot !== null) {
+      if (ev.detailBySlot && ev.detailBySlot[sync.mySlot]) {
+        return ev.detailBySlot[sync.mySlot];
+      }
+      if (sync.privateEvent && sync.privateEvent.id === ev.id &&
+          sync.privateEvent.detail) {
+        return sync.privateEvent.detail;
+      }
+    }
+    return ev.text;
+  }
+
+  /* ---------- Confirmation: preview first, final only on Confirm ----
+     Every consequential user action (placement, road, robber, steal,
+     dev buy/play, trades, roll, end turn) stops here first with a
+     plain-language preview of cost/effect and a board highlight.
+     Cancel/Change returns to exactly where the user was (build mode,
+     trade sheet selection and steal picker all survive). Remote
+     actions are sent to the host ONLY after Confirm. Host execution
+     of a validated remote action and bot auto-play bypass (they were
+     already confirmed / are not user clicks). */
+  function needsConfirm() {
+    return !sync.executingRemote && !sync.executingBot && !ui.confirmBypass;
+  }
+  function askConfirm(title, detail, confirmLabel, preview, onConfirm, onCancel) {
+    ui.pendingConfirm = {
+      title: title, detail: detail, confirmLabel: confirmLabel || "Confirm",
+      preview: preview || null, onConfirm: onConfirm, onCancel: onCancel || null
+    };
+    renderBoard(); // ghost highlight behind the sheet
+    openModal(
+      '<div class="confirm-sheet" data-confirm-modal="1">' +
+      '<div class="confirm-kicker">Confirm before it counts</div>' +
+      '<h3 class="modal-title">' + esc(title) + '</h3>' +
+      '<div class="confirm-detail">' + esc(detail) + '</div>' +
+      '<div class="confirm-note">Nothing has happened yet. Cancel to change your mind — ' +
+      'your selection stays as it is.</div>' +
+      '<div class="confirm-actions">' +
+      '<button type="button" id="confirmCancelBtn" class="btn-ghost">Cancel / Change</button>' +
+      '<button type="button" id="confirmYesBtn" class="btn-emerald">' + esc(confirmLabel || "Confirm") + '</button>' +
+      '</div></div>'
+    );
+  }
+  function confirmPending() {
+    var pc = ui.pendingConfirm;
+    if (!pc) return;
+    ui.pendingConfirm = null;
+    closeModal();
+    ui.confirmBypass = true;
+    try { pc.onConfirm(); } finally { ui.confirmBypass = false; }
+  }
+  function cancelPending() {
+    var pc = ui.pendingConfirm;
+    if (!pc) return;
+    ui.pendingConfirm = null;
+    closeModal();
+    renderAll(); // clear ghost highlight, restore panels
+    if (pc.onCancel) pc.onCancel();
+  }
+
   function activePlayer() { return state.players[state.turnIndex]; }
   function getPlayer(id) {
     if (!state || !Array.isArray(state.players)) return null;
@@ -3579,6 +3747,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       stealTargets: [],
       openTrade: null,  // { fromId, give, want, rejectedBy: [], counters: [{ fromId, give, want }] }
       winnerId: null,
+      lastEvent: null, // {id,kind,text,actorId,targetId,hexId,vertexId,edgeId,detailBySlot,ts,turn}
       log: ["Game started — Setup Round 1: " + players[0].name + " places a settlement."]
     };
     ui.drawerPlayerId = null;
@@ -3896,6 +4065,28 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var vWhy = vertexBlockReason(p, vid);
       if (vWhy) { showToast(vWhy); return; }
     }
+    var vSetup = (state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") &&
+      state.setupStep === "SETTLEMENT";
+    var vBuild = state.phase === "MAIN" &&
+      (ui.buildMode === "settlement" || ui.buildMode === "city");
+    if (needsConfirm() && canActFor(p.id) && (vSetup || vBuild)) {
+      var vKind = vSetup ? "settlement" : ui.buildMode;
+      var vDetail = vSetup
+        ? (p.name + " places a settlement at " + vertexLabel(vid) + "." +
+           (state.phase === "SETUP_ROUND_2"
+             ? " You gain 1 card from each adjacent resource hex." : "") +
+           " Next you place a road touching it.")
+        : vKind === "city"
+          ? ("Upgrade your settlement at " + vertexLabel(vid) + " to a city for " +
+             formatBundle(BUILD_COSTS.city) + ". It produces 2 cards instead of 1 and is worth 2 VP.")
+          : ("Build a settlement at " + vertexLabel(vid) + " for " +
+             formatBundle(BUILD_COSTS.settlement) + ". Worth 1 VP.");
+      askConfirm("Place " + vKind + " here?", vDetail,
+        vKind === "city" ? "Confirm city" : "Confirm settlement",
+        { kind: "vertex", id: vid },
+        function () { onVertexClick(vid); });
+      return;
+    }
     var vGate = gateActor(p.id, { type: "vertex", vid: vid, buildMode: ui.buildMode });
     if (vGate === "remote") { notePendingBuild("vertex", vid, ui.buildMode); return; }
     if (vGate !== "local") return;
@@ -3915,9 +4106,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         }
         var gStr = formatBundle(gained);
         p.notices.push("Starting resources: " + gStr);
-        addLog(p.name + " placed 2nd settlement & received " + gStr + ".");
+        var dBy = {}; dBy[p.id] = p.name + " placed a settlement at " +
+          vertexLabel(vid) + " and received starting resources: " + gStr + ".";
+        addEvent("build", p.name + " placed a settlement at " + vertexLabel(vid) +
+          " and received starting resources.",
+          { actorId: p.id, vertexId: vid, detailBySlot: dBy });
       } else {
-        addLog(p.name + " placed 1st settlement.");
+        addEvent("build", p.name + " placed a settlement at " + vertexLabel(vid) + ".",
+          { actorId: p.id, vertexId: vid });
       }
       saveState(); renderAll();
       return;
@@ -3932,7 +4128,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       p.settlementsLeft--;
       ui.buildMode = null;
       validateOpenTradeStillAffordable();
-      addLog(p.name + " built a Settlement.");
+      addEvent("build", p.name + " built a Settlement at " + vertexLabel(vid) +
+        " (" + formatBundle(BUILD_COSTS.settlement) + ").",
+        { actorId: p.id, vertexId: vid });
       updateAwardsAndVictory();
       saveState(); renderAll();
       return;
@@ -3947,7 +4145,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       p.settlementsLeft++;
       ui.buildMode = null;
       validateOpenTradeStillAffordable();
-      addLog(p.name + " upgraded to a City.");
+      addEvent("build", p.name + " upgraded to a City at " + vertexLabel(vid) +
+        " (" + formatBundle(BUILD_COSTS.city) + ").",
+        { actorId: p.id, vertexId: vid });
       updateAwardsAndVictory();
       saveState(); renderAll();
     }
@@ -3960,6 +4160,19 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var eWhy = roadBlockReason(p, eid);
       if (eWhy) { showToast(eWhy); return; }
     }
+    if (needsConfirm() && canActFor(p.id)) {
+      var eSetup = (state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") &&
+        state.setupStep === "ROAD";
+      var eFree = state.phase === "MAIN" && state.freeRoadsLeft > 0;
+      askConfirm("Place road here?",
+        p.name + " places a road along " + edgeLabel(eid) + ". " +
+        (eSetup ? "Setup road — free."
+          : eFree ? "Free Road Building road (" + state.freeRoadsLeft + " left, this uses one)."
+          : "Cost: " + formatBundle(BUILD_COSTS.road) + "."),
+        "Confirm road", { kind: "edge", id: eid },
+        function () { onEdgeClick(eid); });
+      return;
+    }
     var eGate = gateActor(p.id, { type: "edge", eid: eid, buildMode: ui.buildMode });
     if (eGate === "remote") { notePendingBuild("edge", eid, ui.buildMode || "road"); return; }
     if (eGate !== "local") return;
@@ -3967,6 +4180,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (validRoadEdges(p.id, state.setupLastVertex).indexOf(eid) === -1) return;
       state.board.edges[eid].owner = p.id;
       p.roadsLeft--;
+      addEvent("build", p.name + " placed a setup road along " + edgeLabel(eid) + ".",
+        { actorId: p.id, edgeId: eid });
       state.setupLastVertex = null;
       state.setupStep = "SETTLEMENT";
       if (state.phase === "SETUP_ROUND_1") {
@@ -4001,7 +4216,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       state.board.edges[eid].owner = p.id;
       p.roadsLeft--;
       if (state.freeRoadsLeft === 0) ui.buildMode = null;
-      addLog(p.name + " built a Road" + (isFree ? " (Road Building)" : "") + ".");
+      addEvent("build", p.name + " built a Road along " + edgeLabel(eid) +
+        (isFree ? " (Road Building, free)" : " (" + formatBundle(BUILD_COSTS.road) + ")") + ".",
+        { actorId: p.id, edgeId: eid });
       updateAwardsAndVictory();
       saveState(); renderAll();
     }
@@ -4009,6 +4226,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function triggerDiceRoll() {
     if (!state || state.phase !== "PRE_ROLL" || ui.isRolling) return;
+    if (needsConfirm() && canActFor(activePlayer().id)) {
+      askConfirm("Roll the dice?",
+        activePlayer().name + " rolls. A 7 means discards over 7 cards, " +
+        "then the robber moves and steals. Any other number pays the " +
+        "settlements/cities on that number (robber hex pays nothing).",
+        "Confirm roll", null,
+        function () { triggerDiceRoll(); });
+      return;
+    }
     if (gateActor(activePlayer().id, { type: "roll" }) !== "local") return;
     ui.isRolling = true;
     var d1 = Math.floor(Math.random() * 6) + 1;
@@ -4037,7 +4263,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function resolveRoll(total) {
     var ap = activePlayer();
-    addLog(ap.name + " rolled " + total + " (" + state.lastRoll.d1 + "+" + state.lastRoll.d2 + ").");
+    var rollText = ap.name + " rolled " + total + " (" +
+      state.lastRoll.d1 + "+" + state.lastRoll.d2 + ")";
     if (total === 7) {
       var queue = [];
       for (var i = 0; i < state.players.length; i++) {
@@ -4047,9 +4274,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (queue.length > 0) {
         state.discardQueue = queue;
         state.phase = "DISCARD";
+        addEvent("robber", rollText + " — discards first: " +
+          queue.map(function (q) { return playerName(q.playerId) + " discards " + q.needed; }).join(", ") +
+          ", then " + ap.name + " moves the robber.", { actorId: ap.id });
         showToast("Rolled 7! Players with >7 cards must discard half.");
       } else {
         state.phase = "MOVE_ROBBER";
+        addEvent("robber", rollText + " — " + ap.name + " moves the robber and steals.",
+          { actorId: ap.id });
         showToast("Rolled 7! Move the Robber to block a hex.");
       }
     } else {
@@ -4057,6 +4289,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var hexes = state.board.hexes;
       var verts = state.board.vertices;
       var producedAny = false;
+      var gainedBy = {};
       for (var h = 0; h < hexes.length; h++) {
         if (hexes[h].number !== total || h === state.board.robberHex) continue;
         var res = hexes[h].terrain;
@@ -4069,11 +4302,19 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
             if (owner) {
               owner.resources[res] += amt;
               producedAny = true;
+              if (!gainedBy[owner.id]) gainedBy[owner.id] = emptyHand();
+              gainedBy[owner.id][res] += amt;
             }
           }
         }
       }
       state.phase = "MAIN";
+      var gainParts = Object.keys(gainedBy).map(function (pid) {
+        return playerName(Number(pid)) + " +" + formatBundle(gainedBy[pid]);
+      });
+      addEvent("roll", rollText + (producedAny
+        ? " — " + gainParts.join(", ") + "."
+        : " — no production."), { actorId: ap.id });
       showToast(producedAny ? ("Rolled " + total + " — resources distributed!") : ("Rolled " + total + " — no production."));
     }
     saveState();
@@ -4141,11 +4382,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     state.discardQueue[entryIdx].needed -= total;
     if (state.discardQueue[entryIdx].needed <= 0) {
       state.discardQueue.splice(entryIdx, 1);
-      addLog(p.name + " discarded " + total + " card(s) and finished discarding.");
+      addEvent("discard", p.name + " discarded " + total +
+        " card(s). Discards done — robber moves next.", { actorId: p.id });
       if (ui.discardSelection && ui.discardSelection.pid === pid) clearDiscardSelection();
       if (ui.drawerPlayerId === pid && state.discardQueue.length === 0) closeDrawer();
     } else {
-      addLog(p.name + " discarded " + total + " card(s).");
+      addEvent("discard", p.name + " discarded " + total + " card(s).",
+        { actorId: p.id });
     }
     if (state.discardQueue.length === 0) {
       state.phase = "MOVE_ROBBER";
@@ -4160,9 +4403,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     return onDiscardCards(pid, cards);
   }
   /* Local discard selection (+/- counters). Kept in ui only, preserved
-     across re-renders/state syncs, clamped to hand + needed. Confirm
-     sends ONE batch action; reaching exactly N auto-confirms after a
-     short grace period (minus tap cancels) as a stuck-proof fallback. */
+     across re-renders/state syncs, clamped to hand + needed. Selection
+     is a preview only; Confirm Discard sends ONE batch action. */
   function clearDiscardSelection() {
     ui.discardSelection = null;
     if (ui.discardAutoTimer) { clearTimeout(ui.discardAutoTimer); ui.discardAutoTimer = null; }
@@ -4197,12 +4439,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sel.cards[res] = next;
     if (ui.discardAutoTimer) { clearTimeout(ui.discardAutoTimer); ui.discardAutoTimer = null; }
     renderDrawer();
-    if (totalCards(sel.cards) === need) {
-      ui.discardAutoTimer = setTimeout(function () {
-        ui.discardAutoTimer = null;
-        confirmDiscardSelection(pid);
-      }, 800);
-    }
+    // No auto-confirm: selecting cards is only a preview. The discard
+    // happens when the user taps Confirm Discard, and +/- can change
+    // the selection freely until then.
   }
   function confirmDiscardSelection(pid) {
     var sel = discardSelectionFor(pid), need = discardNeedFor(pid);
@@ -4335,14 +4574,53 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function onHexClick(hid) {
     if (!state || state.phase !== "MOVE_ROBBER") return;
-    if (gateActor(activePlayer().id, { type: "hex", hid: hid }) !== "local") return;
     if (hid === state.board.robberHex) { showToast("Robber must move to a different hex."); return; }
+    if (needsConfirm() && canActFor(activePlayer().id)) {
+      var adjOwners = [];
+      state.board.hexes[hid].vertices.forEach(function (vid) {
+        var ow = state.board.vertices[vid].owner;
+        if (ow !== null && ow !== activePlayer().id && adjOwners.indexOf(ow) === -1) {
+          adjOwners.push(ow);
+        }
+      });
+      var stealable = adjOwners.filter(function (ow) {
+        return effectiveCardCount(getPlayer(ow)) > 0;
+      });
+      askConfirm("Move robber to " + hexLabel(hid) + "?",
+        "This blocks " + hexLabel(hid) + " — it pays nothing while the robber sits there. " +
+        (stealable.length
+          ? "Next you choose who to steal 1 random card from: " +
+            stealable.map(function (ow) { return playerName(ow); }).join(", ") + "."
+          : adjOwners.length
+            ? "Adjacent opponents have no cards, so there will be no steal."
+            : "No opponent touches this hex, so there will be no steal."),
+        "Confirm robber move", { kind: "hex", id: hid },
+        function () { onHexClick(hid); });
+      return;
+    }
+    if (gateActor(activePlayer().id, { type: "hex", hid: hid }) !== "local") return;
     state.board.robberHex = hid;
     ui.robberHop = true;
     var hex = state.board.hexes[hid];
     var ap = activePlayer();
-    var label = hex.terrain === "desert" ? "Desert" : (RES_META[hex.terrain].name + " (" + hex.number + ")");
-    addLog(ap.name + " moved Robber to " + label + ".");
+    var label = hexLabel(hid);
+    var blockedOwners = [];
+    hex.vertices.forEach(function (vid) {
+      var ow = state.board.vertices[vid].owner;
+      if (ow !== null && blockedOwners.indexOf(ow) === -1) blockedOwners.push(ow);
+    });
+    blockedOwners.forEach(function (ow) {
+      if (ow !== ap.id) {
+        getPlayer(ow).notices.push(ap.name + " moved the robber onto " + label +
+          " — it blocks your production there.");
+      }
+    });
+    addEvent("robber", ap.name + " moved the robber to " + label + " — blocked" +
+      (blockedOwners.filter(function (ow) { return ow !== ap.id; }).length
+        ? " for " + blockedOwners.filter(function (ow) { return ow !== ap.id; })
+            .map(function (ow) { return playerName(ow); }).join(", ")
+        : "") + ".",
+      { actorId: ap.id, hexId: hid });
 
     // Find stealable adjacent opponents with >= 1 card
     var targets = [];
@@ -4371,6 +4649,19 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!state || state.phase !== "STEAL") return;
     var noSteal = (victimId === null || victimId === undefined ||
       victimId === -1 || victimId === "-1");
+    if (!noSteal && needsConfirm() && canActFor(activePlayer().id) &&
+        stealableTargetIds().indexOf(Number(victimId)) !== -1) {
+      var victimPreview = getPlayer(Number(victimId));
+      askConfirm("Steal from " + victimPreview.name + "?",
+        "You take 1 random card from " + victimPreview.name + " (" +
+        effectiveCardCount(victimPreview) + " cards). You and " +
+        victimPreview.name + " will see which card it was; everyone " +
+        "else only sees that 1 card changed hands.",
+        "Confirm steal", { kind: "hex", id: state.board.robberHex },
+        function () { executeSteal(victimId); },
+        function () { showStealModal(); });
+      return;
+    }
     if (gateActor(activePlayer().id,
         { type: "steal", victimId: noSteal ? null : Number(victimId) }) !== "local") {
       // Sent to host (or rejected locally): dismiss now and do not let a
@@ -4391,7 +4682,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         if (canActFor(ap.id)) showStealModal();
         return;
       }
-      addLog(ap.name + " had no adjacent opponent with cards to steal from.");
+      addEvent("steal", ap.name + " moved the robber — no adjacent opponent had cards, so no steal.",
+        { actorId: ap.id, hexId: state.board.robberHex });
       showToast("No adjacent opponent has cards — no steal.");
       finishStealPhase();
       return;
@@ -4435,13 +4727,34 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     syncAllPlayerCounts(); // victim + thief counts/breakdowns, host panel included
     ap.notices.push("You stole 1 " + RES_META[stolen].icon + " " + RES_META[stolen].name + " from " + victim.name + ".");
     victim.notices.push(ap.name + " stole 1 " + RES_META[stolen].icon + " " + RES_META[stolen].name + " from you.");
-    addLog(ap.name + " stole 1 card from " + victim.name + ".");
+    var stealDetail = {};
+    stealDetail[ap.id] = "You stole 1 " + RES_META[stolen].icon + " " +
+      RES_META[stolen].name + " from " + victim.name + ".";
+    stealDetail[victim.id] = ap.name + " stole 1 " + RES_META[stolen].icon +
+      " " + RES_META[stolen].name + " from you.";
+    addEvent("steal", ap.name + " stole 1 card from " + victim.name + ".",
+      { actorId: ap.id, targetId: victim.id, hexId: state.board.robberHex,
+        detailBySlot: stealDetail });
     showToast("Stole 1 card from " + victim.name + "!");
     finishStealPhase();
   }
 
   function endTurn() {
     if (!state || state.phase !== "MAIN") return;
+    if (state.freeRoadsLeft > 0 && canActFor(activePlayer().id)) {
+      showToast("Place your remaining free Road Building road first."); return;
+    }
+    if (needsConfirm() && canActFor(activePlayer().id)) {
+      var nextP = state.players[(state.turnIndex + 1) % state.players.length];
+      askConfirm("End " + activePlayer().name + "'s turn?",
+        "Turn " + state.turnNumber + " ends" +
+        (state.openTrade ? " and the open trade offer is cancelled" : "") +
+        ". Next: " + nextP.name + " rolls. You can't build or trade " +
+        "again until your next turn.",
+        "Confirm end turn", null,
+        function () { endTurn(); });
+      return;
+    }
     if (gateActor(activePlayer().id, { type: "endTurn" }) !== "local") return;
     if (state.freeRoadsLeft > 0) { showToast("Place your remaining free Road Building road first."); return; }
     state.openTrade = null;
@@ -4459,6 +4772,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   /* ---------- Dev Cards ---------- */
   function buyDevCard() {
     var p = activePlayer();
+    if (needsConfirm() && canActFor(p.id) && state.phase === "MAIN" &&
+        hasCost(p.resources, BUILD_COSTS.dev) &&
+        (typeof state.devDeckCount === "number" ? state.devDeckCount : state.devDeck.length) > 0) {
+      askConfirm("Buy a development card?",
+        "Pay " + formatBundle(BUILD_COSTS.dev) + " for the top card of the " +
+        "deck. Only you will see what it is, and it can't be played this turn " +
+        "(Victory Point cards count automatically).",
+        "Confirm purchase", null,
+        function () { buyDevCard(); });
+      return;
+    }
     if (gateActor(p.id, { type: "buyDev" }) !== "local") return;
     if (state.phase !== "MAIN" || !hasCost(p.resources, BUILD_COSTS.dev) || state.devDeck.length === 0) return;
     deductCost(p.resources, BUILD_COSTS.dev);
@@ -4466,7 +4790,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     p.devCards.push({ id: Date.now() + Math.random(), type: type, boughtTurn: state.turnNumber });
     validateOpenTradeStillAffordable();
     p.notices.push("Bought Dev Card: " + DEV_NAMES[type] + ".");
-    addLog(p.name + " bought a Development Card.");
+    var buyDetail = {};
+    buyDetail[p.id] = "You bought a development card: " + DEV_NAMES[type] +
+      " (paid " + formatBundle(BUILD_COSTS.dev) + ").";
+    addEvent("dev", p.name + " bought a development card (" +
+      formatBundle(BUILD_COSTS.dev) + ") — type hidden.",
+      { actorId: p.id, detailBySlot: buyDetail });
     updateAwardsAndVictory();
     saveState(); renderAll();
   }
@@ -4474,9 +4803,42 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function playDevCard(cardId, picks) {
     var p = activePlayer();
     var needsPicks = false;
+    var previewCard = null;
     for (var ci = 0; ci < p.devCards.length; ci++) {
-      if (p.devCards[ci].id === cardId &&
-          (p.devCards[ci].type === "year_of_plenty" || p.devCards[ci].type === "monopoly")) needsPicks = true;
+      if (p.devCards[ci].id === cardId) {
+        previewCard = p.devCards[ci];
+        if (previewCard.type === "year_of_plenty" || previewCard.type === "monopoly") needsPicks = true;
+      }
+    }
+    // Confirm AFTER any resource picks, BEFORE the card is spent or
+    // sent to the host. Invalid plays fall through to the toasts below.
+    if (needsConfirm() && canActFor(p.id) && previewCard &&
+        previewCard.type !== "vp" && !state.playedDevThisTurn &&
+        previewCard.boughtTurn !== state.turnNumber &&
+        (state.phase === "MAIN" ||
+         (state.phase === "PRE_ROLL" && previewCard.type === "knight")) &&
+        (!needsPicks || (picks && picks.length))) {
+      var pickText = picks ? picks.map(function (r) {
+        return RES_META[r].icon + " " + RES_META[r].name;
+      }).join(" + ") : "";
+      var devDetail =
+        previewCard.type === "knight"
+          ? p.name + " plays a Knight: move the robber to block a hex, " +
+            "then steal 1 random card from an adjacent opponent. " +
+            "Knights played count toward Largest Army."
+        : previewCard.type === "road_building"
+          ? p.name + " plays Road Building: place up to " +
+            Math.min(2, p.roadsLeft) + " free roads (each placement " +
+            "still asks you to confirm the spot)."
+        : previewCard.type === "year_of_plenty"
+          ? p.name + " plays Year of Plenty and takes " + pickText +
+            " from the bank."
+          : p.name + " plays Monopoly on " + pickText + ": every opponent " +
+            "hands over ALL their " + (picks ? RES_META[picks[0]].name : "") + ".";
+      askConfirm("Play " + DEV_NAMES[previewCard.type] + "?", devDetail,
+        "Confirm play", null,
+        function () { playDevCard(cardId, picks); });
+      return;
     }
     if (!sync.executingRemote && sync.room && rtc.role === "viewer" && needsPicks && !picks) {
       if (sync.mySlot !== p.id) { showToast("Not your card."); return; }
@@ -4485,9 +4847,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         cardType === "monopoly" ? "Monopoly" : "Year of Plenty",
         cardType === "monopoly" ? "Choose 1 resource to take from all opponents:" : "Pick 2 resources from the bank:",
         cardType === "monopoly" ? 1 : 2,
-        function (chosen) {
-          if (gateActor(p.id, { type: "playDev", cardId: cardId, picks: chosen }) !== "local") return;
-        });
+        function (chosen) { playDevCard(cardId, chosen); });
       return;
     }
     if (gateActor(p.id, { type: "playDev", cardId: cardId, picks: picks }) !== "local") return;
@@ -4507,7 +4867,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       state.playedDevThisTurn = true;
       state.phase = "MOVE_ROBBER";
       closeDrawer();
-      addLog(p.name + " played a Knight! Move the Robber.");
+      addEvent("dev", p.name + " played a Knight (" + p.knightsPlayed +
+        " total) — moving the robber.", { actorId: p.id });
       updateAwardsAndVictory();
       saveState(); renderAll();
       return;
@@ -4518,7 +4879,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       state.freeRoadsLeft = Math.min(2, p.roadsLeft);
       ui.buildMode = "road";
       closeDrawer();
-      addLog(p.name + " played Road Building.");
+      addEvent("dev", p.name + " played Road Building — up to " +
+        state.freeRoadsLeft + " free roads.", { actorId: p.id });
       showToast("Tap up to " + state.freeRoadsLeft + " edges to place free roads.");
       saveState(); renderAll();
       return;
@@ -4528,12 +4890,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         p.devCards.splice(idx, 1);
         state.playedDevThisTurn = true;
         for (var k = 0; k < picks.length; k++) p.resources[picks[k]]++;
-        addLog(p.name + " played Year of Plenty.");
+        addEvent("dev", p.name + " played Year of Plenty and took " +
+          picks.map(function (r) { return RES_META[r].icon + " " + RES_META[r].name; }).join(" + ") +
+          " from the bank.", { actorId: p.id });
         showToast("Received 2 resources from bank!");
         saveState(); renderAll();
       };
       if (picks && picks.length === 2) applyYop(picks);
-      else showDevResourcePicker("Year of Plenty", "Pick 2 resources from the bank:", 2, applyYop);
+      else showDevResourcePicker("Year of Plenty", "Pick 2 resources from the bank:", 2,
+        function (chosen) { playDevCard(cardId, chosen); });
       return;
     }
     if (card.type === "monopoly") {
@@ -4553,12 +4918,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
             op.notices.push(p.name + " played Monopoly on " + RES_META[r].name + " (took " + amt + ").");
           }
         }
-        addLog(p.name + " played Monopoly on " + RES_META[r].name + " (gained " + stolenTotal + ").");
+        addEvent("dev", p.name + " played Monopoly on " + RES_META[r].icon + " " +
+          RES_META[r].name + " and took " + stolenTotal + " card(s) from opponents.",
+          { actorId: p.id });
         showToast("Monopoly gained " + stolenTotal + " " + RES_META[r].name + "!");
         saveState(); renderAll();
       };
       if (picks && picks.length === 1) applyMonopoly(picks);
-      else showDevResourcePicker("Monopoly", "Choose 1 resource to take from all opponents:", 1, applyMonopoly);
+      else showDevResourcePicker("Monopoly", "Choose 1 resource to take from all opponents:", 1,
+        function (chosen) { playDevCard(cardId, chosen); });
     }
   }
 
@@ -4652,6 +5020,19 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function submitOpenTrade() {
     var ap = activePlayer();
+    if (needsConfirm() && canActFor(ap.id) && state.phase === "MAIN" &&
+        ui.drawerPlayerId === ap.id && totalCards(ui.tradeGive) >= 1 &&
+        totalCards(ui.tradeWant) >= 1 && !hasOverlap(ui.tradeGive, ui.tradeWant) &&
+        hasCost(ap.resources, ui.tradeGive)) {
+      askConfirm("Post this trade offer?",
+        ap.name + " offers " + formatBundle(ui.tradeGive) + " for " +
+        formatBundle(ui.tradeWant) + ". Any opponent can accept or " +
+        "counter; nothing changes hands until someone accepts and you " +
+        "confirm that deal.",
+        "Confirm offer", null,
+        function () { submitOpenTrade(); });
+      return;
+    }
     if (gateActor(ap.id, { type: "openTrade", give: cloneHand(ui.tradeGive), want: cloneHand(ui.tradeWant) }) !== "local") { closeTradeSheet(); return; }
     if (state.phase !== "MAIN" || ui.drawerPlayerId !== ap.id) return;
     if (totalCards(ui.tradeGive) < 1 || totalCards(ui.tradeWant) < 1 || hasOverlap(ui.tradeGive, ui.tradeWant)) return;
@@ -4663,7 +5044,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       rejectedBy: [],
       counters: []
     };
-    addLog(ap.name + " offered " + formatBundle(ui.tradeGive) + " for " + formatBundle(ui.tradeWant) + ".");
+    addEvent("trade", ap.name + " offered " + formatBundle(ui.tradeGive) +
+      " for " + formatBundle(ui.tradeWant) + ".", { actorId: ap.id });
     closeTradeSheet();
     showToast("Open trade posted to table!");
     saveState(); renderAll();
@@ -4671,6 +5053,20 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function submitBankTrade() {
     var ap = activePlayer();
+    var btPreview = (state.phase === "MAIN" && ui.drawerPlayerId === ap.id)
+      ? detectBankTrade(ap.id, ui.tradeGive, ui.tradeWant) : null;
+    if (needsConfirm() && canActFor(ap.id) && btPreview &&
+        hasCost(ap.resources, btPreview.give)) {
+      askConfirm("Trade with the bank?",
+        "Give " + formatBundle(btPreview.give) + " and receive " +
+        formatBundle(btPreview.want) + " (" +
+        btPreview.breakdown.map(function (b) {
+          return RES_META[b.res].name + " " + b.rate + ":1";
+        }).join(", ") + "). This happens immediately on confirm.",
+        "Confirm bank trade", null,
+        function () { submitBankTrade(); });
+      return;
+    }
     if (gateActor(ap.id, { type: "bankTrade", give: cloneHand(ui.tradeGive), want: cloneHand(ui.tradeWant) }) !== "local") { closeTradeSheet(); return; }
     if (state.phase !== "MAIN" || ui.drawerPlayerId !== ap.id) return;
     var bt = detectBankTrade(ap.id, ui.tradeGive, ui.tradeWant);
@@ -4678,8 +5074,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     deductCost(ap.resources, bt.give);
     addResources(ap.resources, bt.want);
     validateOpenTradeStillAffordable();
-    addLog(ap.name + " traded " + formatBundle(bt.give) + " → " + formatBundle(bt.want) + " with Bank (" +
-      bt.breakdown.map(function (b) { return RES_META[b.res].name + " " + b.rate + ":1"; }).join(", ") + ").");
+    addEvent("trade", ap.name + " traded with the bank: gave " +
+      formatBundle(bt.give) + ", received " + formatBundle(bt.want) + " (" +
+      bt.breakdown.map(function (b) { return RES_META[b.res].name + " " + b.rate + ":1"; }).join(", ") + ").",
+      { actorId: ap.id });
     closeTradeSheet();
     showToast("Bank trade complete!");
     saveState(); renderAll();
@@ -4687,6 +5085,16 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function acceptOpenTrade(responderId) {
     if (!state.openTrade || state.phase !== "MAIN") return;
+    if (needsConfirm() && canActFor(responderId)) {
+      var ot0 = state.openTrade;
+      askConfirm("Accept " + playerName(ot0.fromId) + "'s trade?",
+        "You give " + formatBundle(ot0.want) + " and receive " +
+        formatBundle(ot0.give) + " from " + playerName(ot0.fromId) +
+        ". Cards change hands immediately on confirm.",
+        "Confirm trade", null,
+        function () { acceptOpenTrade(responderId); });
+      return;
+    }
     if (gateActor(responderId, { type: "acceptTrade" }) !== "local") return;
     var creator = getPlayer(state.openTrade.fromId);
     var responder = getPlayer(responderId);
@@ -4701,7 +5109,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     addResources(responder.resources, state.openTrade.give);
     creator.notices.push(responder.name + " accepted your trade (" + formatBundle(state.openTrade.give) + " ⇄ " + formatBundle(state.openTrade.want) + ").");
     responder.notices.push("Trade completed with " + creator.name + ".");
-    addLog(responder.name + " accepted " + creator.name + "'s trade!");
+    addEvent("trade", responder.name + " accepted " + creator.name +
+      "'s trade: " + formatBundle(state.openTrade.give) + " ⇄ " +
+      formatBundle(state.openTrade.want) + ".",
+      { actorId: responder.id, targetId: creator.id });
     state.openTrade = null;
     showToast("Trade completed!");
     saveState(); renderAll();
@@ -4709,10 +5120,23 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function rejectOpenTrade(responderId) {
     if (!state.openTrade) return;
+    if (needsConfirm() && canActFor(responderId)) {
+      askConfirm("Decline this trade?",
+        playerName(responderId) + " declines " +
+        playerName(state.openTrade.fromId) + "'s offer (" +
+        formatBundle(state.openTrade.give) + " for " +
+        formatBundle(state.openTrade.want) + "). You can still " +
+        "restructure instead if you cancel here.",
+        "Confirm decline", null,
+        function () { rejectOpenTrade(responderId); });
+      return;
+    }
     if (gateActor(responderId, { type: "rejectTrade" }) !== "local") return;
     if (state.openTrade.rejectedBy.indexOf(responderId) === -1) state.openTrade.rejectedBy.push(responderId);
     state.openTrade.counters = state.openTrade.counters.filter(function (c) { return c.fromId !== responderId; });
-    addLog(playerName(responderId) + " declined the trade.");
+    addEvent("trade", playerName(responderId) + " declined " +
+      playerName(state.openTrade.fromId) + "'s trade offer.",
+      { actorId: responderId, targetId: state.openTrade.fromId });
     showToast("Trade declined.");
     saveState(); renderAll();
   }
@@ -4720,6 +5144,19 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function submitCounterOffer() {
     if (!state.openTrade) return;
     var pid = ui.drawerPlayerId;
+    if (needsConfirm() && canActFor(pid) && pid !== state.openTrade.fromId &&
+        totalCards(ui.tradeGive) >= 1 && totalCards(ui.tradeWant) >= 1 &&
+        !hasOverlap(ui.tradeGive, ui.tradeWant) &&
+        hasCost(getPlayer(pid).resources, ui.tradeGive)) {
+      askConfirm("Send this counter-offer?",
+        playerName(pid) + " counters: gives " + formatBundle(ui.tradeGive) +
+        " for " + formatBundle(ui.tradeWant) + " from " +
+        playerName(state.openTrade.fromId) + ". Nothing changes hands " +
+        "unless they accept.",
+        "Confirm counter", null,
+        function () { submitCounterOffer(); });
+      return;
+    }
     if (gateActor(pid, { type: "counterTrade", give: cloneHand(ui.tradeGive), want: cloneHand(ui.tradeWant) }) !== "local") { closeTradeSheet(); return; }
     var p = getPlayer(pid);
     if (!p || pid === state.openTrade.fromId) return;
@@ -4728,7 +5165,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     state.openTrade.rejectedBy = state.openTrade.rejectedBy.filter(function (id) { return id !== pid; });
     state.openTrade.counters = state.openTrade.counters.filter(function (c) { return c.fromId !== pid; });
     state.openTrade.counters.push({ fromId: pid, give: cloneHand(ui.tradeGive), want: cloneHand(ui.tradeWant) });
-    addLog(p.name + " sent a restructured deal.");
+    addEvent("trade", p.name + " countered: gives " +
+      formatBundle(ui.tradeGive) + " for " + formatBundle(ui.tradeWant) + ".",
+      { actorId: p.id, targetId: state.openTrade.fromId });
     closeTradeSheet();
     showToast("Restructured deal sent!");
     saveState(); renderAll();
@@ -4736,6 +5175,21 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function acceptCounterOffer(counterFromId) {
     if (!state.openTrade || state.phase !== "MAIN") return;
+    if (needsConfirm() && canActFor(activePlayer().id)) {
+      var counter0 = null;
+      state.openTrade.counters.forEach(function (c) {
+        if (c.fromId === counterFromId) counter0 = c;
+      });
+      if (counter0) {
+        askConfirm("Accept " + playerName(counterFromId) + "'s counter?",
+          "You give " + formatBundle(counter0.want) + " and receive " +
+          formatBundle(counter0.give) + " from " + playerName(counterFromId) +
+          ". Cards change hands immediately on confirm.",
+          "Confirm trade", null,
+          function () { acceptCounterOffer(counterFromId); });
+        return;
+      }
+    }
     if (gateActor(activePlayer().id, { type: "acceptCounter", counterFromId: counterFromId }) !== "local") return;
     var creator = getPlayer(state.openTrade.fromId);
     var counter = null;
@@ -4754,7 +5208,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     deductCost(responder.resources, counter.give);
     addResources(responder.resources, counter.want);
     responder.notices.push(creator.name + " accepted your restructured deal!");
-    addLog(creator.name + " accepted " + responder.name + "'s restructured deal!");
+    addEvent("trade", creator.name + " accepted " + responder.name +
+      "'s counter: " + formatBundle(counter.give) + " ⇄ " +
+      formatBundle(counter.want) + ".",
+      { actorId: creator.id, targetId: responder.id });
     state.openTrade = null;
     showToast("Restructured deal completed!");
     saveState(); renderAll();
@@ -4762,10 +5219,39 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function declineCounterOffer(counterFromId) {
     if (!state.openTrade) return;
+    if (needsConfirm() && canActFor(activePlayer().id)) {
+      askConfirm("Decline " + playerName(counterFromId) + "'s counter?",
+        "Their restructured deal is removed. Your original offer stays open.",
+        "Confirm decline", null,
+        function () { declineCounterOffer(counterFromId); });
+      return;
+    }
     if (gateActor(activePlayer().id, { type: "declineCounter", counterFromId: counterFromId }) !== "local") return;
     state.openTrade.counters = state.openTrade.counters.filter(function (c) { return c.fromId !== counterFromId; });
-    addLog(activePlayer().name + " declined " + playerName(counterFromId) + "'s restructured deal.");
+    addEvent("trade", activePlayer().name + " declined " +
+      playerName(counterFromId) + "'s counter-offer.",
+      { actorId: activePlayer().id, targetId: counterFromId });
     saveState(); renderAll();
+  }
+
+  function cancelOpenTradeWithConfirm() {
+    if (!state || !state.openTrade) return;
+    var fromId = state.openTrade.fromId;
+    if (needsConfirm() && canActFor(fromId)) {
+      askConfirm("Cancel your trade offer?",
+        "Your offer (" + formatBundle(state.openTrade.give) + " for " +
+        formatBundle(state.openTrade.want) + ") is withdrawn. " +
+        "Counter-offers go with it.",
+        "Confirm cancel offer", null,
+        function () { cancelOpenTradeWithConfirm(); });
+      return;
+    }
+    if (gateActor(fromId, { type: "cancelTrade" }) === "local") {
+      addEvent("trade", playerName(fromId) + " cancelled the open trade offer.",
+        { actorId: fromId });
+      state.openTrade = null;
+      saveState(); renderAll();
+    }
   }
 
   /* ---------- Drawer Open/Close ---------- */
@@ -4875,8 +5361,22 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function renderBanners() {
     var html = "";
+    // What just happened — robber, steal, dev card, build, trade, roll.
+    // Personalized where private (card type only for thief/victim/buyer).
+    if (state.lastEvent && ui.dismissedEventId !== state.lastEvent.id) {
+      var ev = state.lastEvent;
+      var evIcon = ev.kind === "robber" ? "🚨" : ev.kind === "steal" ? "🃏"
+        : ev.kind === "dev" ? "🎴" : ev.kind === "build" ? "🔨"
+        : ev.kind === "trade" ? "⇄" : ev.kind === "discard" ? "⚠" : "🎲";
+      var evCls = (ev.kind === "robber" || ev.kind === "steal") ? " robber-ev"
+        : ev.kind === "dev" ? " dev-ev" : "";
+      html += '<div class="ctx-banner event' + evCls + '"><span>' + evIcon +
+        ' <strong>Turn ' + ev.turn + ':</strong> ' +
+        esc(personalizedEventText()) + '</span>' +
+        '<button type="button" id="eventDismissBtn" class="btn-ghost event-dismiss" aria-label="Dismiss event">✕</button></div>';
+    }
     if (!sync.room) {
-      html += '<div class="ctx-banner viewer-bar"><span>Offline pass-and-play: this device controls all players — create lobby to lock per-player</span></div>';
+      html += '<div class="ctx-banner viewer-bar"><span>Offline pass-and-play — this device controls all players</span></div>';
     } else {
       var meLabel = rtc.role === "host" ? ("🎮 You are P1 · " + playerName(0) + " (host)")
         : sync.mySlot !== null ? ("🎮 You are P" + (sync.mySlot + 1) + " · " + playerName(sync.mySlot))
@@ -4926,6 +5426,38 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     $("bannerStack").innerHTML = html;
   }
 
+  /* Your hand at a glance (sync: your slot; offline: active player).
+     Opponents stay counts-only in the scoreboard/dock. Tap = full hand. */
+  function renderOwnHandStrip() {
+    var el = $("ownHandStrip");
+    if (!el || !state) return;
+    var pid = sync.room ? sync.mySlot : activePlayer().id;
+    if (pid === null || pid === undefined || !getPlayer(pid)) {
+      el.classList.add("hidden"); el.innerHTML = ""; return;
+    }
+    el.classList.remove("hidden");
+    var p = getPlayer(pid);
+    var locked = !sync.room && !state.skipPasswords && p.pin &&
+      ui.unlockedPlayerId !== pid;
+    var chips = locked
+      ? '<span class="ohs-chip">🔒 ' + effectiveCardCount(p) + " cards</span>"
+      : RESOURCES.map(function (r) {
+          var q = p.resources[r] || 0;
+          return '<span class="ohs-chip' + (q ? "" : " zero") + '">' +
+            RES_META[r].icon + " " + q + "</span>";
+        }).join("");
+    var devN = typeof p.devCount === "number" && sync.room && pid !== sync.mySlot
+      ? p.devCount : (p.devCards || []).length;
+    el.setAttribute("data-open-hand", String(pid));
+    el.innerHTML =
+      '<span class="ohs-who"><span class="turn-dot" style="background:' +
+        colorHex(p.color) + '"></span>' +
+        esc(sync.room ? "Your hand" : p.name + "'s hand") + "</span>" +
+      '<span class="ohs-res">' + chips + "</span>" +
+      '<span class="ohs-meta">🎴 ' + devN + " · " + calcPublicVP(pid) +
+        " VP · tap for actions</span>";
+  }
+
   function renderBottomDock() {
     var html = "";
     for (var i = 0; i < state.players.length; i++) {
@@ -4938,7 +5470,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (state.openTrade && state.openTrade.fromId === p.id && state.openTrade.counters.length > 0) needsAction = true;
       html += '<button type="button" class="dock-pill' + (isTurn ? " active-turn" : "") + (isOpen ? " open" : "") + '" data-open-hand="' + p.id + '">';
       html += '<span class="turn-dot" style="background:' + colorHex(p.color) + '"></span>';
-      html += '<span class="dn">' + esc(p.name) + '</span>';
+      html += '<span class="dn">' + esc(p.name) +
+        (sync.room && sync.mySlot === p.id ? " (you)" : "") +
+        " · 🃏" + effectiveCardCount(p) + "</span>";
       if (needsAction) html += '<span class="dock-alert"></span>';
       html += '</button>';
     }
@@ -5054,13 +5588,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       return;
     }
     if (state.phase === "PRE_ROLL" || rolling) {
+      // Dice are display-only here; Roll lives in the sticky action bar
+      // (one primary action, no duplicate buttons over the board).
       var d1 = d1Override || 5, d2 = d2Override || 2;
       var cls = rolling ? "rolling" : (pop ? "pop" : "idle");
-      w.innerHTML =
-        '<button type="button" id="mapRollBtn" class="roll-widget-btn"' + (rolling ? " disabled" : "") + '>' +
-          '<div class="dice-pair">' + dieSvg(d1, cls) + dieSvg(d2, cls) + '</div>' +
-          '<span class="widget-caption">' + (rolling ? "ROLLING…" : "ROLL · Waiting to roll") + '</span>' +
-        '</button>';
+      w.innerHTML = '<div class="mini-dice-badge"><div class="dice-pair">' +
+        dieSvg(d1, cls) + dieSvg(d2, cls) + "</div><span>" +
+        (rolling ? "Rolling…" : "Roll below ↓") + "</span></div>";
       return;
     }
     if (state.phase === "MAIN") {
@@ -5312,7 +5846,60 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         '</g>' +
       '</g>';
 
-    svg.innerHTML = defs + hexLayer + portLayer + edgeLayer + vertexLayer + hitLayer + robberLayer;
+    // Last-event highlight: where the robber/build just landed.
+    var eventLayer = "";
+    var lev = state.lastEvent;
+    if (lev && ui.dismissedEventId !== lev.id) {
+      if (lev.hexId !== null && lev.hexId !== undefined && b.hexes[lev.hexId]) {
+        var eh = b.hexes[lev.hexId];
+        eventLayer += '<circle class="event-ring" cx="' + eh.x + '" cy="' + eh.y +
+          '" r="46" fill="none" stroke="#f5b942" stroke-width="3.5" stroke-dasharray="8 5" pointer-events="none"/>';
+      }
+      if (lev.vertexId !== null && lev.vertexId !== undefined && b.vertices[lev.vertexId]) {
+        var evv = b.vertices[lev.vertexId];
+        eventLayer += '<circle class="event-ring" cx="' + evv.x + '" cy="' + evv.y +
+          '" r="19" fill="none" stroke="#f5b942" stroke-width="3" pointer-events="none"/>';
+      }
+      if (lev.edgeId !== null && lev.edgeId !== undefined && b.edges[lev.edgeId]) {
+        var ee = b.edges[lev.edgeId];
+        var ea = b.vertices[ee.v1], eb = b.vertices[ee.v2];
+        eventLayer += '<line class="event-ring" x1="' + ea.x + '" y1="' + ea.y +
+          '" x2="' + eb.x + '" y2="' + eb.y +
+          '" stroke="#f5b942" stroke-width="11" stroke-linecap="round" opacity="0.55" pointer-events="none"/>';
+      }
+    }
+    // Confirmation ghost preview: exactly what will happen, not yet final.
+    var previewLayer = "";
+    var pv = ui.pendingConfirm && ui.pendingConfirm.preview;
+    if (pv) {
+      var pc = colorHex(activePlayer().color);
+      if (pv.kind === "vertex" && b.vertices[pv.id]) {
+        var pvv = b.vertices[pv.id];
+        previewLayer += '<circle class="confirm-preview-ring" cx="' + pvv.x + '" cy="' + pvv.y +
+          '" r="21" fill="rgba(245,185,66,0.30)" stroke="#f5b942" stroke-width="3.5" stroke-dasharray="6 4" pointer-events="none"/>' +
+          '<polygon points="' + pvv.x + "," + (pvv.y - 11) + " " + (pvv.x + 10) + "," + (pvv.y - 2) +
+          " " + (pvv.x + 8) + "," + (pvv.y + 9) + " " + (pvv.x - 8) + "," + (pvv.y + 9) +
+          " " + (pvv.x - 10) + "," + (pvv.y - 2) + '" fill="' + pc +
+          '" fill-opacity="0.75" stroke="#fff" stroke-width="2" pointer-events="none"/>';
+      } else if (pv.kind === "edge" && b.edges[pv.id]) {
+        var pe = b.edges[pv.id];
+        var pa = b.vertices[pe.v1], pb2 = b.vertices[pe.v2];
+        previewLayer += '<line class="confirm-preview-ring" x1="' + pa.x + '" y1="' + pa.y +
+          '" x2="' + pb2.x + '" y2="' + pb2.y + '" stroke="#f5b942" stroke-width="13" ' +
+          'stroke-linecap="round" opacity="0.65" pointer-events="none"/>' +
+          '<line x1="' + pa.x + '" y1="' + pa.y + '" x2="' + pb2.x + '" y2="' + pb2.y +
+          '" stroke="' + pc + '" stroke-width="5.5" stroke-linecap="round" pointer-events="none"/>';
+      } else if (pv.kind === "hex" && b.hexes[pv.id]) {
+        var ph = b.hexes[pv.id];
+        previewLayer += '<circle class="confirm-preview-ring" cx="' + ph.x + '" cy="' + ph.y +
+          '" r="48" fill="rgba(239,68,68,0.22)" stroke="#ef4444" stroke-width="4" ' +
+          'stroke-dasharray="8 5" pointer-events="none"/>' +
+          '<text x="' + ph.x + '" y="' + (ph.y - 52) + '" text-anchor="middle" ' +
+          'font-size="11" font-weight="800" fill="#fecaca" pointer-events="none">ROBBER HERE?</text>';
+      }
+    }
+    svg.innerHTML = defs + hexLayer + portLayer + edgeLayer + vertexLayer +
+      hitLayer + eventLayer + previewLayer + robberLayer;
   }
 
   /* ---------- Rendering: Private Hand Drawer ---------- */
@@ -5400,8 +5987,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       html += '<button type="button" id="confirmDiscardBtn" class="btn-danger"' +
         (discardSelected === discardNeed ? '' : ' disabled') + '>Confirm Discard (' +
         discardSelected + '/' + discardNeed + ')</button>' +
-        '<div style="font-size:11px;color:var(--muted);text-align:center;">Selecting all ' + discardNeed +
-        ' auto-confirms shortly; tap − to adjust.</div>';
+        '<div style="font-size:11px;color:var(--muted);text-align:center;">Nothing is discarded until you tap Confirm Discard. Use + / − to change your selection.</div>';
     }
 
     // Turn-Only Open Player Trade & Counter-Offer Handling
@@ -5562,10 +6148,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (isCounter) {
       html += '<button type="button" id="submitCounterBtn" class="btn-gold" style="flex:1; padding:11px;"' + (validPlayerTrade ? "" : " disabled") + '>Send Restructured Deal</button>';
     } else {
-      html += '<button type="button" id="submitOpenTradeBtn" class="btn-primary" style="flex:1; padding:11px;"' + (validPlayerTrade ? "" : " disabled") + '>Offer to Players</button>';
+      html += '<button type="button" id="submitOpenTradeBtn" class="btn-primary" style="flex:1; padding:11px;"' + (validPlayerTrade ? "" : " disabled") + '>Review Offer…</button>';
       var bankRates = getPlayerPortRates(p.id);
       html += '<button type="button" id="submitBankTradeBtn" class="btn-emerald" style="flex:1; padding:11px;"' + (bt ? "" : " disabled") + '>' +
-        (bt ? ("Bank (" + bt.giveTotal + "→" + bt.wantTotal + ")") : "Bank Trade") + '</button>';
+        (bt ? ("Review Bank (" + bt.giveTotal + "→" + bt.wantTotal + ")…") : "Bank Trade") + '</button>';
     }
     html += '</div>';
     if (!isCounter) {
@@ -5672,7 +6258,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         (state.phase !== "STEAL" || !canActFor(activePlayer().id))) closeModal();
     if (state && state.phase !== "STEAL") stealPendingKey = "";
     if (state && sync.room && state.phase === "STEAL" && stealableTargetIds().length &&
-        canActFor(activePlayer().id) && !stealPendingKey &&
+        canActFor(activePlayer().id) && !stealPendingKey && !ui.pendingConfirm &&
         rtc.role === "viewer" && !syncModalOpen()) {
       var mb = $("modalBackdrop");
       if (mb && mb.classList.contains("hidden")) setTimeout(showStealModal, 50);
@@ -5693,6 +6279,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     renderBoard();
     renderMapTurnWidget();
     renderStickyActionBar();
+    renderOwnHandStrip();
     renderBottomDock();
     renderDrawer();
     renderTradeSheet();
@@ -5841,13 +6428,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         return;
       }
       if (ev.target.id === "cancelBuildBtn") { ui.buildMode = null; renderAll(); }
-      if (ev.target.id === "cancelTradeBannerBtn") {
-        if (state && state.openTrade &&
-            gateActor(state.openTrade.fromId, { type: "cancelTrade" }) === "local") {
-          state.openTrade = null;
-          addLog("Open trade offer cancelled.");
-          saveState(); renderAll();
-        }
+      if (ev.target.id === "cancelTradeBannerBtn") { cancelOpenTradeWithConfirm(); }
+      if (ev.target.id === "eventDismissBtn" && state && state.lastEvent) {
+        ui.dismissedEventId = state.lastEvent.id;
+        renderAll();
       }
     });
 
@@ -5879,7 +6463,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     $("stickyPrimaryBtn").addEventListener("click", function () {
       var btn = $("stickyPrimaryBtn");
       var action = btn.getAttribute("data-sticky-action");
-      if (!action || btn.disabled) return;
+      if (!action || btn.disabled || ui.pendingConfirm) return;
       if (action === "roll") { closeTradeSheet(); closeDrawer(); triggerDiceRoll(); }
       else if (action === "endTurn") { closeTradeSheet(); endTurn(); }
       else if (action === "discard") {
@@ -5916,12 +6500,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (dMinus) { adjustDiscardSelection(ui.drawerPlayerId, dMinus, -1); return; }
       if (btn.id === "confirmDiscardBtn") { confirmDiscardSelection(ui.drawerPlayerId); return; }
       if (btn.id === "openTradeBtn") { openTradeSheet("create"); return; }
-      if (btn.id === "cancelMyTradeBtn") {
-        if (state.openTrade && gateActor(state.openTrade.fromId, { type: "cancelTrade" }) === "local") {
-          state.openTrade = null; saveState(); renderAll();
-        }
-        return;
-      }
+      if (btn.id === "cancelMyTradeBtn") { cancelOpenTradeWithConfirm(); return; }
       if (btn.id === "acceptTradeBtn") { acceptOpenTrade(ui.drawerPlayerId); return; }
       if (btn.id === "rejectTradeBtn") { rejectOpenTrade(ui.drawerPlayerId); return; }
       if (btn.id === "restructureTradeBtn") { openTradeSheet("counter"); return; }
@@ -5977,10 +6556,27 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (btn.id === "submitCounterBtn") { submitCounterOffer(); }
     });
 
+    // Own-hand strip opens the full hand/actions drawer
+    $("ownHandStrip").addEventListener("click", function () {
+      var pid = Number($("ownHandStrip").getAttribute("data-open-hand"));
+      if (isFinite(pid)) openDrawer(pid);
+    });
+    // Backdrop tap / Escape cancels a pending confirmation (change mind)
+    $("modalBackdrop").addEventListener("click", function (ev) {
+      if (ev.target && ev.target.id === "modalBackdrop" && ui.pendingConfirm) {
+        cancelPending();
+      }
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && ui.pendingConfirm) cancelPending();
+    });
+
     // Modal Events
     $("modalBox").addEventListener("click", function (ev) {
       var btn = ev.target.closest("button");
       if (!btn) return;
+      if (btn.id === "confirmYesBtn") { confirmPending(); return; }
+      if (btn.id === "confirmCancelBtn") { cancelPending(); return; }
       if (btn.id === "closeModalBtn") { closeModal(); return; }
       if (btn.id === "hostStartBtn") { hostStartSharing(); return; }
       if (btn.id === "hostStopBtn") { hostStopSharing(); return; }
