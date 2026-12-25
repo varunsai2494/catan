@@ -938,7 +938,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v51"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v52"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -1453,7 +1453,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   var ui = {
     drawerPlayerId: null,
     unlockedPlayerId: null,
-    buildMode: null,        // null | 'road' | 'settlement' | 'city'
     isRolling: false,
     glowNumber: null,
     robberHop: false,
@@ -2244,19 +2243,18 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if ((env.type === "acceptTrade" || env.type === "rejectTrade" || env.type === "counterTrade")) {
       if (!state.openTrade || state.openTrade.fromId === pid) return reject("not a trade responder");
     }
+    // Host re-derives build intent from the clicked target; a claimed
+    // intent that disagrees with the board is rejected, never trusted.
+    if (env.type === "vertex" || env.type === "edge") {
+      var intent = env.type === "edge" ? "road" : vertexIntent(activePlayer(), env.vid);
+      if (env.buildMode && env.buildMode !== intent) return reject("build intent mismatch");
+    }
     var before = syncHash(JSON.stringify(state));
-    var hostBuildMode = ui.buildMode; // remote action must not wipe host's selection
     sync.executingRemote = true;
     try {
       switch (env.type) {
-        case "vertex":
-          ui.buildMode = env.buildMode || null;
-          onVertexClick(env.vid);
-          break;
-        case "edge":
-          ui.buildMode = env.buildMode || ui.buildMode;
-          onEdgeClick(env.eid);
-          break;
+        case "vertex": onVertexClick(env.vid); break;
+        case "edge": onEdgeClick(env.eid); break;
         case "hex": onHexClick(env.hid); break;
         case "roll": triggerDiceRoll(); break;
         case "endTurn": endTurn(); break;
@@ -2300,7 +2298,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
     } finally {
       sync.executingRemote = false;
-      ui.buildMode = hostBuildMode;
     }
     if (syncHash(JSON.stringify(state)) === before && env.type !== "clearNotices") {
       return reject("illegal/no-op in current phase");
@@ -2417,28 +2414,26 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (state.phase === "MAIN") {
         if (state.freeRoadsLeft > 0) {
           var fe = validRoadEdges(p.id, null);
-          if (fe.length) { ui.buildMode = "road"; onEdgeClick(fe[0]); return; }
+          if (fe.length) { onEdgeClick(fe[0]); return; }
           state.freeRoadsLeft = 0; // nowhere to place; do not stall the game
         }
         // Build greedily: city > settlement > dev card > road, then end turn.
         if (p.citiesLeft > 0 && hasCost(p.resources, BUILD_COSTS.city) && validCityVertices(p.id).length) {
-          ui.buildMode = "city"; onVertexClick(validCityVertices(p.id)[0]); return;
+          onVertexClick(validCityVertices(p.id)[0]); return;
         }
         if (p.settlementsLeft > 0 && hasCost(p.resources, BUILD_COSTS.settlement) && validSettlementVertices(p.id, false).length) {
           var sv = validSettlementVertices(p.id, false).sort(function (a, b) { return botVertexScore(b) - botVertexScore(a); });
-          ui.buildMode = "settlement"; onVertexClick(sv[0]); return;
+          onVertexClick(sv[0]); return;
         }
         if (hasCost(p.resources, BUILD_COSTS.dev) && state.devDeck.length) { buyDevCard(); return; }
         if (p.roadsLeft > 0 && hasCost(p.resources, BUILD_COSTS.road) && validRoadEdges(p.id, null).length) {
-          ui.buildMode = "road"; onEdgeClick(validRoadEdges(p.id, null)[0]); return;
+          onEdgeClick(validRoadEdges(p.id, null)[0]); return;
         }
-        ui.buildMode = null;
         endTurn();
         return;
       }
     } finally {
       sync.executingBot = false;
-      ui.buildMode = null;
     }
     // Safety: if a bot step made no progress, retry shortly rather than stall silently.
     if (syncHash(JSON.stringify(state)) === before && botNeedsAction()) {
@@ -2563,7 +2558,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     state = normalized;
     if (msg.lobby) adoptLobby(msg.lobby);
     mergePrivateIntoState();
-    // ui.buildMode is local-only and deliberately NOT reset by sync
     // re-renders/heartbeats; only a confirmed placement (or turn change)
     // clears it, so highlights survive while the player aims a tap.
     resolvePendingBuild();
@@ -4161,7 +4155,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
      dev buy/play, trades) stops here first with a
      plain-language preview of cost/effect and a board highlight.
      Rolling the dice and ending the turn are exempt (immediate).
-     Cancel/Change returns to exactly where the user was (build mode,
+     Cancel/Change returns to exactly where the user was (board selection,
      trade sheet selection and steal picker all survive). Remote
      actions are sent to the host ONLY after Confirm. Host execution
      of a validated remote action and bot auto-play bypass (they were
@@ -4268,7 +4262,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     };
     ui.drawerPlayerId = null;
     ui.unlockedPlayerId = null;
-    ui.buildMode = null;
     ui.tradeMode = null;
     if (sync.room && rtc.role === "host" && sync.lobby) {
       var oldLobby = sync.lobby;
@@ -4512,31 +4505,53 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
     return miss.join(" + ");
   }
+  /* Auto-driven building (user, 2026-12-25): no Place road/settlement/
+     city buttons. Intent comes from the click target alone — edge =
+     road, empty vertex = settlement, own settlement = city upgrade.
+     Every existing constraint still applies (phase/turn via gateActor,
+     cost, distance, connectivity, piece supply, setup order, free
+     roads, confirmation sheet, host re-validation). */
+  function isSetupPhase() {
+    return state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2";
+  }
+  function vertexIntent(p, vid) {
+    var v = state.board.vertices[vid];
+    if (!v) return null;
+    if (isSetupPhase()) return state.setupStep === "SETTLEMENT" ? "settlement" : null;
+    if (state.phase !== "MAIN") return null;
+    if (v.owner === p.id && v.building === "settlement") return "city";
+    if (v.owner === null) return "settlement";
+    return null;
+  }
+  function canBuildRoadNow(p) {
+    return state.phase === "MAIN" && p.roadsLeft > 0 &&
+      (state.freeRoadsLeft > 0 || hasCost(p.resources, BUILD_COSTS.road));
+  }
+  function canBuildSettlementNow(p) {
+    return state.phase === "MAIN" && state.freeRoadsLeft <= 0 &&
+      p.settlementsLeft > 0 && hasCost(p.resources, BUILD_COSTS.settlement);
+  }
+  function canBuildCityNow(p) {
+    return state.phase === "MAIN" && state.freeRoadsLeft <= 0 &&
+      p.citiesLeft > 0 && hasCost(p.resources, BUILD_COSTS.city);
+  }
   /* Why this road cannot be placed right now, or "" if it can. Used for
      tap feedback BEFORE anything is sent to the host, so a remote player
-     is never left tapping a glowing edge with no explanation. */
+     is never left tapping an edge with no explanation. */
   function roadBlockReason(p, eid) {
     var e = state.board.edges[eid];
     if (!e) return "That edge doesn't exist.";
     if (e.owner !== null) return "That edge already has a road.";
-    if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") &&
-        state.setupStep === "ROAD") {
+    if (isSetupPhase()) {
+      if (state.setupStep !== "ROAD") return "Place your settlement first, then a road touching it.";
       return validRoadEdges(p.id, state.setupLastVertex).indexOf(eid) === -1
         ? "Setup road must touch the settlement you just placed — tap a glowing green edge." : "";
     }
     if (state.phase !== "MAIN") return "Roads can only be built in your main phase (after rolling).";
     if (p.roadsLeft <= 0) return "No road pieces left (all 15 placed).";
-    if (state.freeRoadsLeft <= 0) {
-      if (ui.buildMode !== "road") {
-        return hasCost(p.resources, BUILD_COSTS.road)
-          ? "Tap Road in your hand first, then a glowing green edge."
-          : "Road costs 1 🪵 Wood + 1 🧱 Brick — you still need " +
-            missingCostText(p, BUILD_COSTS.road) + ".";
-      }
-      if (!hasCost(p.resources, BUILD_COSTS.road)) {
-        return "Not enough for a road — you still need " +
-          missingCostText(p, BUILD_COSTS.road) + ".";
-      }
+    if (state.freeRoadsLeft <= 0 && !hasCost(p.resources, BUILD_COSTS.road)) {
+      return "Not enough for a road (" + formatBundle(BUILD_COSTS.road) +
+        ") — you still need " + missingCostText(p, BUILD_COSTS.road) + ".";
     }
     if (validRoadEdges(p.id, null).indexOf(eid) === -1) {
       return "Road must connect to your settlement/city or road network " +
@@ -4547,35 +4562,42 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function vertexBlockReason(p, vid) {
     var v = state.board.vertices[vid];
     if (!v) return "That spot doesn't exist.";
-    if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") &&
-        state.setupStep === "SETTLEMENT") {
+    if (isSetupPhase()) {
+      if (state.setupStep !== "SETTLEMENT") return "Place your road touching the settlement you just placed.";
+      if (v.owner !== null) return "That spot is already occupied — tap a glowing green spot.";
       return validSettlementVertices(p.id, true).indexOf(vid) === -1
         ? "Too close to another settlement — tap a glowing green spot." : "";
     }
-    if (state.phase !== "MAIN" || !ui.buildMode) return "";
-    if (ui.buildMode === "settlement") {
+    if (state.phase !== "MAIN") return "Building happens in your main phase (after rolling).";
+    if (state.freeRoadsLeft > 0) {
+      return "Place your " + state.freeRoadsLeft + " free Road Building road(s) first — tap a glowing green edge.";
+    }
+    if (v.owner !== null && v.owner !== p.id) return "That's " + playerName(v.owner) + "'s building.";
+    if (v.owner === p.id && v.building === "city") return "That's already a city.";
+    var intent = vertexIntent(p, vid);
+    if (intent === "city") {
+      if (p.citiesLeft <= 0) return "No city pieces left.";
+      if (!hasCost(p.resources, BUILD_COSTS.city)) {
+        return "Not enough to upgrade to a city (" + formatBundle(BUILD_COSTS.city) +
+          ") — you still need " + missingCostText(p, BUILD_COSTS.city) + ".";
+      }
+      return "";
+    }
+    if (intent === "settlement") {
       if (p.settlementsLeft <= 0) return "No settlement pieces left.";
       if (!hasCost(p.resources, BUILD_COSTS.settlement)) {
-        return "Not enough for a settlement — you still need " +
-          missingCostText(p, BUILD_COSTS.settlement) + ".";
+        return "Not enough for a settlement (" + formatBundle(BUILD_COSTS.settlement) +
+          ") — you still need " + missingCostText(p, BUILD_COSTS.settlement) + ".";
       }
       if (validSettlementVertices(p.id, false).indexOf(vid) === -1) {
         return "Settlement must sit on your road, 2+ edges from any building — tap a glowing green spot.";
       }
-    } else if (ui.buildMode === "city") {
-      if (p.citiesLeft <= 0) return "No city pieces left.";
-      if (!hasCost(p.resources, BUILD_COSTS.city)) {
-        return "Not enough for a city — you still need " +
-          missingCostText(p, BUILD_COSTS.city) + ".";
-      }
-      if (validCityVertices(p.id).indexOf(vid) === -1) {
-        return "City upgrades one of your own settlements — tap a glowing green settlement.";
-      }
+      return "";
     }
-    return "";
+    return "Tap an empty glowing spot for a settlement, or your own settlement to upgrade it to a city.";
   }
   /* Remote build sent to host: remember it so the next host state can
-     confirm it (clearing build mode) — and so a silent host rejection /
+     confirm it — and so a silent host rejection /
      lost action surfaces as a toast instead of looking stuck. */
   function notePendingBuild(kind, id, mode) {
     ui.pendingBuild = { kind: kind, id: id, mode: mode, at: Date.now() };
@@ -4596,12 +4618,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       ? (state.board.edges[pb.id] && state.board.edges[pb.id].owner === sync.mySlot)
       : (state.board.vertices[pb.id] && state.board.vertices[pb.id].owner === sync.mySlot &&
          (pb.mode !== "city" || state.board.vertices[pb.id].building === "city"));
-    if (placed) {
+    if (placed || activePlayer().id !== sync.mySlot || state.phase === "GAME_OVER") {
       ui.pendingBuild = null;
-      if (state.freeRoadsLeft <= 0) ui.buildMode = null; // like a local build
-    } else if (activePlayer().id !== sync.mySlot || state.phase === "GAME_OVER") {
-      ui.pendingBuild = null;
-      ui.buildMode = null;
     }
   }
   function onVertexClick(vid) {
@@ -4613,10 +4631,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
     var vSetup = (state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") &&
       state.setupStep === "SETTLEMENT";
-    var vBuild = state.phase === "MAIN" &&
-      (ui.buildMode === "settlement" || ui.buildMode === "city");
-    if (needsConfirm() && canActFor(p.id) && (vSetup || vBuild)) {
-      var vKind = vSetup ? "settlement" : ui.buildMode;
+    var vKind = vertexIntent(p, vid);
+    if (needsConfirm() && canActFor(p.id) && vKind) {
       var vDetail = vSetup
         ? (p.name + " places a settlement at " + vertexLabel(vid) + "." +
            (state.phase === "SETUP_ROUND_2"
@@ -4633,8 +4649,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         function () { onVertexClick(vid); });
       return;
     }
-    var vGate = gateActor(p.id, { type: "vertex", vid: vid, buildMode: ui.buildMode });
-    if (vGate === "remote") { notePendingBuild("vertex", vid, ui.buildMode); return; }
+    var vGate = gateActor(p.id, { type: "vertex", vid: vid, buildMode: vKind });
+    if (vGate === "remote") { notePendingBuild("vertex", vid, vKind); return; }
     if (vGate !== "local") return;
     if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") && state.setupStep === "SETTLEMENT") {
       if (validSettlementVertices(p.id, true).indexOf(vid) === -1) return;
@@ -4665,14 +4681,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       return;
     }
 
-    if (state.phase === "MAIN" && ui.buildMode === "settlement") {
+    if (state.phase === "MAIN" && vKind === "settlement" && state.freeRoadsLeft <= 0) {
       if (p.settlementsLeft <= 0 || !hasCost(p.resources, BUILD_COSTS.settlement)) return;
       if (validSettlementVertices(p.id, false).indexOf(vid) === -1) return;
       deductCost(p.resources, BUILD_COSTS.settlement);
       state.board.vertices[vid].owner = p.id;
       state.board.vertices[vid].building = "settlement";
       p.settlementsLeft--;
-      ui.buildMode = null;
       validateOpenTradeStillAffordable();
       addEvent("build", p.name + " built a Settlement at " + vertexLabel(vid) +
         " (" + formatBundle(BUILD_COSTS.settlement) + ").",
@@ -4682,14 +4697,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       return;
     }
 
-    if (state.phase === "MAIN" && ui.buildMode === "city") {
+    if (state.phase === "MAIN" && vKind === "city" && state.freeRoadsLeft <= 0) {
       if (p.citiesLeft <= 0 || !hasCost(p.resources, BUILD_COSTS.city)) return;
       if (validCityVertices(p.id).indexOf(vid) === -1) return;
       deductCost(p.resources, BUILD_COSTS.city);
       state.board.vertices[vid].building = "city";
       p.citiesLeft--;
       p.settlementsLeft++;
-      ui.buildMode = null;
       validateOpenTradeStillAffordable();
       addEvent("build", p.name + " upgraded to a City at " + vertexLabel(vid) +
         " (" + formatBundle(BUILD_COSTS.city) + ").",
@@ -4719,8 +4733,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         function () { onEdgeClick(eid); });
       return;
     }
-    var eGate = gateActor(p.id, { type: "edge", eid: eid, buildMode: ui.buildMode });
-    if (eGate === "remote") { notePendingBuild("edge", eid, ui.buildMode || "road"); return; }
+    var eGate = gateActor(p.id, { type: "edge", eid: eid, buildMode: "road" });
+    if (eGate === "remote") { notePendingBuild("edge", eid, "road"); return; }
     if (eGate !== "local") return;
     if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") && state.setupStep === "ROAD") {
       if (validRoadEdges(p.id, state.setupLastVertex).indexOf(eid) === -1) return;
@@ -4748,7 +4762,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       return;
     }
 
-    if (state.phase === "MAIN" && (ui.buildMode === "road" || state.freeRoadsLeft > 0)) {
+    if (state.phase === "MAIN") {
       if (p.roadsLeft <= 0) return;
       var isFree = state.freeRoadsLeft > 0;
       if (!isFree && !hasCost(p.resources, BUILD_COSTS.road)) return;
@@ -4761,7 +4775,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
       state.board.edges[eid].owner = p.id;
       p.roadsLeft--;
-      if (state.freeRoadsLeft === 0) ui.buildMode = null;
       addEvent("build", p.name + " built a Road along " + edgeLabel(eid) +
         (isFree ? " (Road Building, free)" : " (" + formatBundle(BUILD_COSTS.road) + ")") + ".",
         { actorId: p.id, edgeId: eid });
@@ -5300,7 +5313,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     state.afterRobberPhase = null;
     state.playedDevThisTurn = false;
     state.lastRoll = null;
-    ui.buildMode = null;
     closeDrawer();
     state.turnIndex = (state.turnIndex + 1) % state.players.length;
     state.turnNumber++;
@@ -5424,7 +5436,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       p.devCards.splice(idx, 1);
       state.playedDevThisTurn = true;
       state.freeRoadsLeft = Math.min(2, p.roadsLeft);
-      ui.buildMode = "road";
       closeDrawer();
       addEvent("dev", p.name + " played Road Building — up to " +
         state.freeRoadsLeft + " free roads.", { actorId: p.id });
@@ -5871,7 +5882,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (state.phase === "DISCARD") return "Discard (>7)";
     if (state.phase === "MOVE_ROBBER") return "Move Robber";
     if (state.phase === "STEAL") return "Steal Card";
-    if (state.phase === "MAIN") return ui.buildMode ? ("Place " + ui.buildMode) : "Main Phase";
+    if (state.phase === "MAIN") return "Main Phase";
     return "Game Over";
   }
 
@@ -6006,11 +6017,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       html += '<div class="ctx-banner discard"><span>⚠ Roll 7 Discard: ' + esc(names) + '</span>' +
         (myDiscard ? '<button type="button" id="openDiscardBtn" class="btn-ghost" style="padding:4px 10px; font-size:12px; font-weight:800;">Discard now</button>'
                    : '<span>Waiting for discards</span>') + '</div>';
-    } else if (state.phase === "MAIN" && (ui.buildMode || state.freeRoadsLeft > 0)) {
-      var label = state.freeRoadsLeft > 0 ? ("Road Building: tap " + state.freeRoadsLeft + " edge(s)") : ("Tap highlighted spot to place " + ui.buildMode);
-      html += '<div class="ctx-banner build"><span>🔨 ' + esc(label) + '</span>';
-      if (state.freeRoadsLeft === 0) html += '<button type="button" id="cancelBuildBtn" class="btn-ghost" style="padding:3px 8px; font-size:11px;">Cancel</button>';
-      html += '</div>';
+    } else if (state.phase === "MAIN" && canActFor(activePlayer().id)) {
+      var label = state.freeRoadsLeft > 0
+        ? ("Road Building: tap " + state.freeRoadsLeft + " glowing edge(s) for free roads")
+        : "Tap an edge for a road · an empty glowing spot for a settlement · your settlement to upgrade to a city";
+      html += '<div class="ctx-banner build"><span>🔨 ' + esc(label) + '</span></div>';
     }
 
     if (state.openTrade && state.phase === "MAIN") {
@@ -6451,8 +6462,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       d.label = "Waiting for " + ap.name + "…";
     } else if (state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") {
       var step = state.setupStep === "SETTLEMENT" ? "settlement" : "road";
-      d.sub = "Tap a highlighted spot on the board";
-      d.label = "Place " + step;
+      d.sub = step === "settlement" ? "Tap a glowing spot for your settlement" : "Tap a glowing edge for your road";
+      d.label = "Tap board";
       d.action = "showBoard"; d.cls = "btn-primary"; d.disabled = false;
     } else if (state.phase === "PRE_ROLL") {
       d.sub = ap.name + " to roll" +
@@ -6471,12 +6482,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     } else if (state.phase === "MAIN") {
       if (state.freeRoadsLeft > 0) {
         d.sub = "Road Building: tap " + state.freeRoadsLeft + " highlighted edge(s)";
-        d.label = "Place road";
+        d.label = "Tap board";
         d.action = "showBoard"; d.cls = "btn-primary"; d.disabled = false;
       } else {
-        d.sub = (ui.buildMode
-          ? "Placing " + ui.buildMode + " — tap the board, or end turn"
-          : "Build / trade from your hand, or end turn");
+        d.sub = "Tap edge = road · empty spot = settlement · your settlement = city, or end turn";
         d.label = "End Turn →";
         d.action = "endTurn"; d.cls = "btn-emerald"; d.disabled = false;
       }
@@ -6853,22 +6862,25 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       portLayer += '<text x="' + pc.x.toFixed(1) + '" y="' + pc.y.toFixed(1) + '" text-anchor="middle" dominant-baseline="central" font-size="10.5" font-weight="800" fill="#eaf3fb">' + lbl + '</text>';
     }
 
-    // Valid Placement Highlights (only the player who may act)
+    // Valid Placement Highlights (only the player who may act).
+    // Auto-driven: every currently affordable/legal target glows at
+    // once — edges (road), empty spots (settlement), own settlements
+    // (city). Nothing glows for a build you cannot afford/place.
     var validE = [];
     var validV = [];
+    var tapTargets = canActFor(p.id) && (isSetupPhase() || state.phase === "MAIN");
     if (canActFor(p.id)) {
-    if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") && state.setupStep === "ROAD") {
-      validE = validRoadEdges(p.id, state.setupLastVertex);
-    } else if (state.phase === "MAIN" && (ui.buildMode === "road" || state.freeRoadsLeft > 0)) {
-      validE = validRoadEdges(p.id, null);
-    }
-    if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") && state.setupStep === "SETTLEMENT") {
-      validV = validSettlementVertices(p.id, true);
-    } else if (state.phase === "MAIN" && ui.buildMode === "settlement") {
-      validV = validSettlementVertices(p.id, false);
-    } else if (state.phase === "MAIN" && ui.buildMode === "city") {
-      validV = validCityVertices(p.id);
-    }
+      if (isSetupPhase() && state.setupStep === "ROAD") {
+        validE = validRoadEdges(p.id, state.setupLastVertex);
+      } else if (canBuildRoadNow(p)) {
+        validE = validRoadEdges(p.id, null);
+      }
+      if (isSetupPhase() && state.setupStep === "SETTLEMENT") {
+        validV = validSettlementVertices(p.id, true);
+      } else if (state.phase === "MAIN") {
+        if (canBuildSettlementNow(p)) validV = validV.concat(validSettlementVertices(p.id, false));
+        if (canBuildCityNow(p)) validV = validV.concat(validCityVertices(p.id));
+      }
     }
 
     // Edges (Roads + Targets)
@@ -6890,6 +6902,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         var hx1 = ev1.x + (ev2.x - ev1.x) * 0.14, hy1 = ev1.y + (ev2.y - ev1.y) * 0.14;
         var hx2 = ev1.x + (ev2.x - ev1.x) * 0.86, hy2 = ev1.y + (ev2.y - ev1.y) * 0.86;
         hitLayer += '<line class="edge-hit" data-edge="' + ei + '" x1="' + hx1.toFixed(1) + '" y1="' + hy1.toFixed(1) + '" x2="' + hx2.toFixed(1) + '" y2="' + hy2.toFixed(1) + '" stroke="rgba(52,211,153,0.001)" stroke-width="34" stroke-linecap="round"/>';
+      } else if (tapTargets && !(isSetupPhase() && state.setupStep === "SETTLEMENT")) {
+        var jx1 = ev1.x + (ev2.x - ev1.x) * 0.14, jy1 = ev1.y + (ev2.y - ev1.y) * 0.14;
+        var jx2 = ev1.x + (ev2.x - ev1.x) * 0.86, jy2 = ev1.y + (ev2.y - ev1.y) * 0.86;
+        hitLayer += '<line class="edge-hit" data-edge="' + ei + '" x1="' + jx1.toFixed(1) + '" y1="' + jy1.toFixed(1) + '" x2="' + jx2.toFixed(1) + '" y2="' + jy2.toFixed(1) + '" stroke="rgba(52,211,153,0.001)" stroke-width="30" stroke-linecap="round"/>';
       }
     }
 
@@ -6903,10 +6919,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         vertexLayer += (v.building === "city") ? citySvg(v.x, v.y, vc) : settlementSvg(v.x, v.y, vc);
         if (isTarget) {
           vertexLayer += '<circle class="vertex-pulse" cx="' + v.x + '" cy="' + v.y + '" r="15" fill="rgba(52,211,153,0.28)" stroke="#34d399" stroke-width="3" pointer-events="none"/>';
-          hitLayer += '<circle class="vertex-hit" data-vertex="' + vi + '" cx="' + v.x + '" cy="' + v.y + '" r="23" fill="rgba(52,211,153,0.001)"/>';
         }
       } else if (isTarget) {
         vertexLayer += '<circle class="vertex-pulse" cx="' + v.x + '" cy="' + v.y + '" r="10" fill="#0e8f6e" stroke="#d7e3ee" stroke-width="2.2" pointer-events="none"/>';
+      }
+      if (tapTargets && !(isSetupPhase() && state.setupStep === "ROAD")) {
         hitLayer += '<circle class="vertex-hit" data-vertex="' + vi + '" cx="' + v.x + '" cy="' + v.y + '" r="23" fill="rgba(52,211,153,0.001)"/>';
       }
     }
@@ -7289,39 +7306,21 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
     }
 
-    // Build Actions (Active Player in MAIN)
+    // Building is auto-driven from the board (no Place buttons):
+    // tap edge = road, empty spot = settlement, own settlement = city.
+    // Only the dev-card purchase stays a button here.
     if (canActFor(p.id) && isMyTurn && state.phase === "MAIN") {
-      html += '<div><div class="sec-label">Build &amp; Buy</div><div class="build-grid">';
-      var roadEdges = validRoadEdges(p.id, null).length;
-      var settleSpots = validSettlementVertices(p.id, false).length;
-      var citySpots = validCityVertices(p.id).length;
-      var canRoad = p.roadsLeft > 0 && hasCost(p.resources, BUILD_COSTS.road) && roadEdges > 0;
-      var canSettle = p.settlementsLeft > 0 && hasCost(p.resources, BUILD_COSTS.settlement) && settleSpots > 0;
-      var canCity = p.citiesLeft > 0 && hasCost(p.resources, BUILD_COSTS.city) && citySpots > 0;
       var deckCount = typeof state.devDeckCount === "number" ? state.devDeckCount : state.devDeck.length;
       var canDev = deckCount > 0 && hasCost(p.resources, BUILD_COSTS.dev);
-      // Disabled buttons say WHY (missing resources / no spot / no pieces)
-      // instead of just greying out.
-      // Always show the FULL cost (from BUILD_COSTS, never hard-coded),
-      // with the blocking reason appended when disabled.
-      var roadWhy = formatBundle(BUILD_COSTS.road) + (canRoad ? " · tap a glowing edge"
-        : p.roadsLeft <= 0 ? " · No road pieces left"
-        : !hasCost(p.resources, BUILD_COSTS.road) ? " · Need " + missingCostText(p, BUILD_COSTS.road)
-        : " · No connected edge available");
-      var settleWhy = formatBundle(BUILD_COSTS.settlement) + (canSettle ? ""
-        : p.settlementsLeft <= 0 ? " · No settlement pieces left"
-        : !hasCost(p.resources, BUILD_COSTS.settlement) ? " · Need " + missingCostText(p, BUILD_COSTS.settlement)
-        : " · No spot on your roads (distance rule)");
-      var cityWhy = formatBundle(BUILD_COSTS.city) + (canCity ? ""
-        : p.citiesLeft <= 0 ? " · No city pieces left"
-        : !hasCost(p.resources, BUILD_COSTS.city) ? " · Need " + missingCostText(p, BUILD_COSTS.city)
-        : " · No settlement to upgrade");
       var devWhy = formatBundle(BUILD_COSTS.dev) + (canDev ? ""
         : deckCount <= 0 ? " · Deck empty"
         : " · Need " + missingCostText(p, BUILD_COSTS.dev));
-      html += '<button type="button" class="build-btn" data-build="road"' + (canRoad ? "" : " disabled") + '><span class="b-title">' + roadIcon(colorHex(p.color), 24) + ' Road (' + p.roadsLeft + ')</span><span class="b-cost">' + esc(roadWhy) + '</span></button>';
-      html += '<button type="button" class="build-btn" data-build="settlement"' + (canSettle ? "" : " disabled") + '><span class="b-title">🏠 Settlement (' + p.settlementsLeft + ')</span><span class="b-cost">' + esc(settleWhy) + '</span></button>';
-      html += '<button type="button" class="build-btn" data-build="city"' + (canCity ? "" : " disabled") + '><span class="b-title">🏙 City (' + p.citiesLeft + ')</span><span class="b-cost">' + esc(cityWhy) + '</span></button>';
+      html += '<div><div class="sec-label">Build on the board · Buy</div>';
+      html += '<div style="font-size:12px; color:var(--muted); line-height:1.5; margin-bottom:8px;">' +
+        'Tap a glowing <strong>edge</strong> for a road (' + esc(formatBundle(BUILD_COSTS.road)) + ', ' + p.roadsLeft + ' left) · ' +
+        'an empty glowing <strong>spot</strong> for a settlement (' + esc(formatBundle(BUILD_COSTS.settlement)) + ', ' + p.settlementsLeft + ' left) · ' +
+        'your own <strong>settlement</strong> to upgrade to a city (' + esc(formatBundle(BUILD_COSTS.city)) + ', ' + p.citiesLeft + ' left).</div>';
+      html += '<div class="build-grid">';
       html += '<button type="button" class="build-btn" id="buyDevBtn"' + (canDev ? "" : " disabled") + '><span class="b-title">' + devCardStackIcon(18) + ' Dev Card (' + deckCount + ')</span><span class="b-cost">' + esc(devWhy) + '</span></button>';
       html += '</div></div>';
     }
@@ -7559,49 +7558,35 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!state || state.phase === "GAME_OVER") return false;
     var p = activePlayer();
     if (!canActFor(p.id)) return false;
-    var setupRoad = (state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") &&
-      state.setupStep === "ROAD";
-    var setupSettle = (state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") &&
-      state.setupStep === "SETTLEMENT";
-    if (setupRoad || (state.phase === "MAIN" && (ui.buildMode === "road" || state.freeRoadsLeft > 0))) {
-      var valid = validRoadEdges(p.id, setupRoad ? state.setupLastVertex : null);
-      if (!valid.length) {
-        showToast(setupRoad ? "No edge touches that settlement."
-          : roadBlockReason(p, nearestEdge(x, y, state.board.edges.map(function (_, i) { return i; })).id) ||
-            "No connected edge available for a road.");
-        return true;
-      }
-      var near = nearestEdge(x, y, valid);
-      if (near.dist <= 42) { onEdgeClick(near.id); return true; }
-      showToast("Tap a glowing green edge connected to your network to place the road.");
-      return true;
-    }
-    if (setupSettle || (state.phase === "MAIN" &&
-        (ui.buildMode === "settlement" || ui.buildMode === "city"))) {
-      var verts = setupSettle ? validSettlementVertices(p.id, true)
-        : ui.buildMode === "settlement" ? validSettlementVertices(p.id, false)
-        : validCityVertices(p.id);
-      var bestV = -1, bestVD = Infinity;
-      verts.forEach(function (vid) {
-        var v = state.board.vertices[vid];
-        var d = Math.sqrt((x - v.x) * (x - v.x) + (y - v.y) * (y - v.y));
-        if (d < bestVD) { bestVD = d; bestV = vid; }
-      });
+    if (!isSetupPhase() && state.phase !== "MAIN") return false;
+    // Near-miss snap by intent: closest vertex vs closest edge.
+    // Setup restricts the target type; MAIN/free-roads let the tap
+    // target decide (vertex = settlement/city, edge = road), and the
+    // click handlers toast the exact reason when it is not legal.
+    var setupRoad = isSetupPhase() && state.setupStep === "ROAD";
+    var setupSettle = isSetupPhase() && state.setupStep === "SETTLEMENT";
+    var bestV = -1, bestVD = Infinity;
+    state.board.vertices.forEach(function (v, vid) {
+      var d = Math.sqrt((x - v.x) * (x - v.x) + (y - v.y) * (y - v.y));
+      if (d < bestVD) { bestVD = d; bestV = vid; }
+    });
+    var nearE = nearestEdge(x, y, state.board.edges.map(function (_, i) { return i; }));
+    if (setupSettle) {
       if (bestV !== -1 && bestVD <= 44) { onVertexClick(bestV); return true; }
-      showToast("Tap a glowing green spot to place the " +
-        (setupSettle ? "settlement" : ui.buildMode) + ".");
+      showToast("Tap a glowing green spot for your settlement.");
       return true;
     }
-    if (state.phase === "MAIN" && !ui.buildMode) {
-      // Tapped right on an unbuilt edge without choosing Road first.
-      var all = state.board.edges.map(function (_, i) { return i; })
-        .filter(function (i) { return state.board.edges[i].owner === null; });
-      var n2 = nearestEdge(x, y, all);
-      if (n2.id !== -1 && n2.dist <= 26) {
-        var why = roadBlockReason(p, n2.id);
-        if (why) { showToast(why); return true; }
-      }
+    if (setupRoad || state.freeRoadsLeft > 0) {
+      if (nearE.id !== -1 && nearE.dist <= 42) { onEdgeClick(nearE.id); return true; }
+      if (bestV !== -1 && bestVD <= 44 && state.freeRoadsLeft > 0) { onVertexClick(bestV); return true; }
+      showToast("Tap a glowing green edge for your road.");
+      return true;
     }
+    // MAIN: a tap right on a vertex/settlement means settlement/city;
+    // a tap along an edge means road.
+    if (bestV !== -1 && bestVD <= 28) { onVertexClick(bestV); return true; }
+    if (nearE.id !== -1 && nearE.dist <= 42) { onEdgeClick(nearE.id); return true; }
+    if (bestV !== -1 && bestVD <= 44) { onVertexClick(bestV); return true; }
     return false;
   }
 
@@ -7695,7 +7680,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         if (dq) openDrawer(dq.playerId);
         return;
       }
-      if (ev.target.id === "cancelBuildBtn") { ui.buildMode = null; renderAll(); }
       if (ev.target.id === "cancelTradeBannerBtn") { cancelOpenTradeWithConfirm(); }
       if (ev.target.id === "eventDismissBtn" && state && state.lastEvent) {
         ui.dismissedEventId = state.lastEvent.id;
@@ -7769,22 +7753,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (accC !== null) { acceptCounterOffer(Number(accC)); return; }
       var decC = btn.getAttribute("data-decline-counter");
       if (decC !== null) { declineCounterOffer(Number(decC)); return; }
-      var bMode = btn.getAttribute("data-build");
-      if (bMode) {
-        ui.buildMode = bMode;
-        closeDrawer();
-        closeTradeSheet();
-        renderAll();
-        var ap2 = activePlayer();
-        var spots = bMode === "road" ? validRoadEdges(ap2.id, null).length
-          : bMode === "settlement" ? validSettlementVertices(ap2.id, false).length
-          : validCityVertices(ap2.id).length;
-        showToast(spots > 0
-          ? "Tap one of the " + spots + " glowing green " +
-            (bMode === "road" ? "edges" : "spots") + " to place your " + bMode + "."
-          : "No valid " + bMode + " spot right now.");
-        return;
-      }
       if (btn.id === "buyDevBtn") { buyDevCard(); return; }
       var devId = btn.getAttribute("data-play-dev");
       if (devId) { playDevCard(Number(devId)); }
