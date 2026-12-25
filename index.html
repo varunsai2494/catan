@@ -931,6 +931,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     lobby: null,           // {size, started, slots:[{slot,clientId,name,bot,claimedAt,lastSeen}]}
     mySlot: null,          // claimed player index; 0 = host; null = spectator/unclaimed
     pendingClaimSlot: null,
+    pendingClaimAt: 0,
     privateData: null,     // {slot, seq, player:{resources,devCards,notices}}
     privateHashBySlot: {},
     privateLastPublishAt: 0,
@@ -998,6 +999,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     try {
       var id = localStorage.getItem("catan_client_id_v1");
       if (!id) { id = syncRandomId() + syncRandomId(); localStorage.setItem("catan_client_id_v1", id); }
+      // Per-tab suffix: host and joiner tabs in the same browser profile
+      // share localStorage; without this they share a clientId and the
+      // joiner matches the host's slot 0. sessionStorage survives reload
+      // of the same tab (reclaim works) but differs across tabs/devices.
+      try {
+        var tab = sessionStorage.getItem("catan_tab_id_v1");
+        if (!tab) { tab = syncRandomId(); sessionStorage.setItem("catan_tab_id_v1", tab); }
+        id = id + "-" + tab;
+      } catch (e2) {}
       return id;
     } catch (e) { return syncRandomId() + syncRandomId(); }
   }
@@ -1288,7 +1298,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function lobbyRosterText() {
     if (!sync.lobby) return "-";
     return sync.lobby.slots.map(function (sl) {
-      var who = sl.bot ? "bot" : (sl.clientId ? (sl.clientId === sync.clientId ? "you" : "claimed") : "open");
+      var who = sl.slot === 0 ? (rtc.role === "host" ? "you(host)" : "host")
+        : sl.bot ? "bot" : (sl.clientId ? (sl.clientId === sync.clientId ? "you" : "claimed") : "open");
       return "P" + (sl.slot + 1) + ":" + who;
     }).join(" ");
   }
@@ -1452,8 +1463,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
   function claimSlot(slot) {
     if (rtc.role !== "viewer" || !sync.room) return;
+    if (!slot || slot < 1) { showToast("Player 1 is the host's slot."); return; } // slot 0 reserved for host
     if (sync.mySlot !== null) { showToast("You already claimed " + playerName(sync.mySlot) + "."); return; }
+    if (sync.pendingClaimSlot === slot && Date.now() - sync.pendingClaimAt < 8000) return;
     sync.pendingClaimSlot = slot;
+    sync.pendingClaimAt = Date.now();
     sync.diag.claimsSent++;
     publishEnvelope(actionsChannel(), {
       v: 1, k: "claim", room: sync.room, clientId: sync.clientId,
@@ -1471,7 +1485,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       diagErr("claim", why + " slot=" + slot);
       publishSyncState(false); // republish roster so claimant sees truth
     }
-    if (!sl || slot === 0) return reject("invalid/host slot");
+    if (!sl || slot === 0 || env.clientId === sync.clientId) return reject("invalid/host slot");
     if (sl.clientId === env.clientId) { // reclaim
       sl.lastSeen = Date.now();
       sync.diag.claimsAccepted++;
@@ -1611,10 +1625,33 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!lobby || !Array.isArray(lobby.slots)) return;
     sync.lobby = lobby;
     var mine = null;
-    lobby.slots.forEach(function (sl) { if (sl.clientId === sync.clientId) mine = sl.slot; });
+    lobby.slots.forEach(function (sl) {
+      // Slot 0 is reserved for the host client. A viewer must never adopt
+      // it, even if a saved session/clientId collision matches slot 0.
+      if (sl.clientId === sync.clientId && (rtc.role === "host" ? sl.slot === 0 : sl.slot > 0)) mine = sl.slot;
+    });
     var changed = mine !== sync.mySlot;
     sync.mySlot = mine;
-    if (mine !== null) sync.pendingClaimSlot = null;
+    if (mine !== null) { sync.pendingClaimSlot = null; sync.pendingClaimAt = 0; }
+    else if (rtc.role === "viewer" && !lobby.started) {
+      // Auto-claim first open non-host slot (Claim buttons remain as fallback).
+      // If pending slot was taken by someone else, clear and try the next.
+      if (sync.pendingClaimSlot !== null) {
+        var pend = slotInfo(sync.pendingClaimSlot);
+        if (!pend || pend.bot || (pend.clientId && pend.clientId !== sync.clientId)) {
+          sync.pendingClaimSlot = null; sync.pendingClaimAt = 0;
+        }
+      }
+      var open = null;
+      lobby.slots.forEach(function (sl) {
+        if (open === null && sl.slot > 0 && !sl.clientId && !sl.bot) open = sl.slot;
+      });
+      if (open !== null && (sync.pendingClaimSlot === null ||
+          Date.now() - sync.pendingClaimAt >= 8000)) {
+        sync.pendingClaimSlot = null; // allow (re)send
+        claimSlot(open);
+      }
+    }
     persistSyncSession();
     if (changed && mine !== null) {
       showToast("You are " + playerName(mine) + (lobby.started ? " — game on!" : " — waiting for lobby to fill/start."));
@@ -2674,10 +2711,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.seenActionIds = {};
     if (role === "host") {
       sync.lobby = opts.lobby || newLobby(opts.lobbySize || (state ? state.players.length : 2));
+      if (sync.lobby.slots && sync.lobby.slots[0]) sync.lobby.slots[0].clientId = sync.clientId;
       sync.mySlot = 0;
     } else {
       sync.lobby = null;
-      sync.mySlot = (typeof opts.slot === "number") ? opts.slot : null;
+      sync.mySlot = (typeof opts.slot === "number" && opts.slot > 0) ? opts.slot : null;
     }
     sync.ntfyLastHash = "";
     sync.ntfyLastPublishAt = 0;
@@ -2956,7 +2994,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var html = '<div style="margin:8px 0;">';
     sync.lobby.slots.forEach(function (sl) {
       var pname = state && state.players[sl.slot] ? state.players[sl.slot].name : ("Player " + (sl.slot + 1));
-      var status = sl.bot ? "🤖 Bot (host-controlled)"
+      var status = sl.slot === 0 ? (rtc.role === "host" ? "✅ You (host)" : "✅ Host")
+        : sl.bot ? "🤖 Bot (host-controlled)"
         : sl.clientId ? (sl.clientId === sync.clientId ? "✅ You" : "✅ Claimed")
         : "⬜ Open";
       html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;font-size:13px;">' +
