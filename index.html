@@ -40,14 +40,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .btn-primary { background: linear-gradient(135deg, #1f4f9e, #1a4185); border-color: rgba(255,255,255,0.2); }
 .btn-emerald { background: linear-gradient(135deg, #0e7d5f, #0a6b50); border-color: rgba(255,255,255,0.16); color: #e6f2ec; }
 .btn-gold { background: linear-gradient(135deg, #c98a1f, #a96f14); border-color: rgba(255,255,255,0.25); color: #111827; }
-/* Epic roll button v57: glowing pulsing 3D, shine sweep, deep base */
-#stickyPrimaryBtn.btn-roll-epic{position:relative;overflow:hidden;isolation:isolate;min-width:168px;padding:14px 20px 15px;border-radius:16px;border:2px solid #ffe9a8;color:#2a1500;font-size:17px;font-weight:950;letter-spacing:.09em;text-transform:uppercase;background:linear-gradient(180deg,#fff3b0 0%,#ffd34d 28%,#f59e0b 62%,#b45309 100%);box-shadow:0 6px 0 #7c2d12,0 12px 26px rgba(245,158,11,.55),0 0 0 3px rgba(255,211,77,.25),inset 0 2px 0 rgba(255,255,255,.9),inset 0 -8px 14px rgba(124,45,18,.45);text-shadow:0 1px 0 rgba(255,255,255,.65);transform:perspective(500px) rotateX(6deg);animation:rollBtnPulse 1.15s ease-in-out infinite}
+/* Epic roll button v58 purple radiant (red+blue): glowing pulsing 3D, shine sweep, deep base */
+#stickyPrimaryBtn.btn-roll-epic{position:relative;overflow:hidden;isolation:isolate;min-width:168px;padding:14px 20px 15px;border-radius:16px;border:2px solid #e9d5ff;color:#fff;font-size:17px;font-weight:950;letter-spacing:.09em;text-transform:uppercase;background:linear-gradient(135deg,#ff2d55 0%,#a855f7 48%,#2563eb 100%);box-shadow:0 6px 0 #4c1d95,0 12px 26px rgba(168,85,247,.55),0 0 0 3px rgba(216,180,254,.25),inset 0 2px 0 rgba(255,255,255,.9),inset 0 -8px 14px rgba(76,29,149,.45);text-shadow:0 1px 0 rgba(255,255,255,.65);transform:perspective(500px) rotateX(6deg);animation:rollBtnPulse 1.15s ease-in-out infinite}
 #stickyPrimaryBtn.btn-roll-epic::before{content:"🎲";margin-right:8px;font-size:20px;filter:drop-shadow(0 2px 2px rgba(0,0,0,.35))}
 #stickyPrimaryBtn.btn-roll-epic::after{content:"";position:absolute;inset:-40% -20%;background:linear-gradient(105deg,transparent 42%,rgba(255,255,255,.85) 50%,transparent 58%);transform:translateX(-120%);animation:rollBtnShine 1.8s ease-in-out infinite;z-index:-1}
-@keyframes rollBtnPulse{0%,100%{box-shadow:0 6px 0 #7c2d12,0 12px 26px rgba(245,158,11,.5),0 0 0 3px rgba(255,211,77,.22),inset 0 2px 0 rgba(255,255,255,.9),inset 0 -8px 14px rgba(124,45,18,.45);scale:1}50%{box-shadow:0 8px 0 #7c2d12,0 18px 38px rgba(245,158,11,.85),0 0 34px rgba(255,211,77,.75),inset 0 2px 0 #fff,inset 0 -8px 14px rgba(124,45,18,.45);scale:1.045}}
+@keyframes rollBtnPulse{0%,100%{box-shadow:0 6px 0 #4c1d95,0 12px 26px rgba(168,85,247,.5),0 0 0 3px rgba(216,180,254,.22),inset 0 2px 0 rgba(255,255,255,.9),inset 0 -8px 14px rgba(76,29,149,.45);scale:1}50%{box-shadow:0 8px 0 #4c1d95,0 18px 38px rgba(168,85,247,.85),0 0 34px rgba(216,180,254,.75),inset 0 2px 0 #fff,inset 0 -8px 14px rgba(76,29,149,.45);scale:1.045}}
 @keyframes rollBtnShine{0%,55%{transform:translateX(-120%)}85%,100%{transform:translateX(120%)}}
-#stickyPrimaryBtn.btn-roll-epic:active:not(:disabled){transform:perspective(500px) rotateX(2deg) translateY(5px);box-shadow:0 1px 0 #7c2d12,0 8px 20px rgba(245,158,11,.7),inset 0 2px 0 rgba(255,255,255,.8)}
-#stickyPrimaryBtn.btn-roll-epic:disabled{opacity:1;animation:rollBtnRolling .28s linear infinite;color:#451a03}
+#stickyPrimaryBtn.btn-roll-epic:active:not(:disabled){transform:perspective(500px) rotateX(2deg) translateY(5px);box-shadow:0 1px 0 #4c1d95,0 8px 20px rgba(168,85,247,.7),inset 0 2px 0 rgba(255,255,255,.8)}
+#stickyPrimaryBtn.btn-roll-epic:disabled{opacity:1;animation:rollBtnRolling .28s linear infinite;color:#f5f3ff}
 @keyframes rollBtnRolling{0%{rotate:-1.2deg}50%{rotate:1.2deg}100%{rotate:-1.2deg}}
 @media (prefers-reduced-motion:reduce){#stickyPrimaryBtn.btn-roll-epic,#stickyPrimaryBtn.btn-roll-epic::after{animation:none!important}}
 @media (max-width:560px){#stickyPrimaryBtn.btn-roll-epic{min-width:146px;font-size:15px;padding:13px 12px 14px}}
@@ -147,7 +147,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .top-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .top-dice { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
 .top-dice .die-svg { width: 21px; height: 21px; display: block; }
-.top-dice-total { font-size: 12px; font-weight: 800; color: var(--gold); min-width: 14px; text-align: center; font-variant-numeric: tabular-nums; }
+.top-dice-total { font-size: 12px; font-weight: 800; color: #c084fc; text-shadow:0 0 10px rgba(168,85,247,.9); min-width: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 @media (max-width: 380px) { .top-dice .die-svg { width: 18px; height: 18px; } .phase-pill { display: none; } }
 .icon-btn { padding: 5px 9px; font-size: 14px; border-radius: 8px; }
 
@@ -1057,27 +1057,27 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   .turn-wipe, .turn-iris, .turn-beam, .turn-pop-particles { display: none; }
 }
 
-/* Dice clash explosion v57: dice fly in from left/right, clash
+/* Dice clash explosion v58 red+blue=purple hollow: dice fly in from left/right, clash
    centre, explode, total emerges from blast, settle to top dice. */
-#dicePop{position:fixed;inset:0;z-index:1250;overflow:hidden;display:flex;align-items:center;justify-content:center;pointer-events:none;opacity:0;visibility:hidden;background:radial-gradient(circle at 50% 45%,rgba(245,185,66,.34),transparent 58%),rgba(3,8,15,.62);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);transition:opacity .16s ease,visibility .16s ease}
+#dicePop{position:fixed;inset:0;z-index:1250;overflow:hidden;display:flex;align-items:center;justify-content:center;pointer-events:none;opacity:0;visibility:hidden;background:radial-gradient(circle at 18% 45%,rgba(255,45,85,.42),transparent 42%),radial-gradient(circle at 82% 45%,rgba(37,99,235,.46),transparent 42%),radial-gradient(circle at 50% 45%,rgba(168,85,247,.38),transparent 58%),rgba(8,3,18,.72);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);transition:opacity .16s ease,visibility .16s ease}
 #dicePop.show{opacity:1;visibility:visible;pointer-events:auto}
 #dicePop.leaving{opacity:0;pointer-events:none}
-.dice-flash{position:absolute;inset:0;background:radial-gradient(circle at 50% 45%,#fff 0,rgba(255,224,130,.9) 16%,rgba(255,120,60,.35) 34%,transparent 62%);opacity:0;pointer-events:none}
+.dice-flash{position:absolute;inset:0;background:radial-gradient(circle at 50% 45%,#fff 0,rgba(233,213,255,.95) 14%,rgba(168,85,247,.75) 30%,rgba(124,58,237,.35) 46%,transparent 66%);opacity:0;pointer-events:none}
 #dicePop.landed .dice-flash{animation:diceFlash .55s ease-out both}
 @keyframes diceFlash{0%{opacity:0}14%{opacity:1}100%{opacity:0}}
-.dice-impact{position:absolute;left:50%;top:45%;width:340px;height:340px;margin:-170px;border-radius:50%;opacity:0;pointer-events:none;background:repeating-conic-gradient(from 0deg,rgba(255,240,180,.95) 0 5deg,transparent 5deg 14deg);-webkit-mask:radial-gradient(circle,transparent 0 12%,#000 28%,transparent 68%);mask:radial-gradient(circle,transparent 0 12%,#000 28%,transparent 68%)}
+.dice-impact{position:absolute;left:50%;top:45%;width:340px;height:340px;margin:-170px;border-radius:50%;opacity:0;pointer-events:none;background:repeating-conic-gradient(from 0deg,rgba(216,180,254,.98) 0 5deg,transparent 5deg 14deg);-webkit-mask:radial-gradient(circle,transparent 0 12%,#000 28%,transparent 68%);mask:radial-gradient(circle,transparent 0 12%,#000 28%,transparent 68%)}
 #dicePop.landed .dice-impact{animation:diceImpact .6s cubic-bezier(.17,.84,.44,1) both}
 @keyframes diceImpact{0%{opacity:0;transform:scale(.25) rotate(0)}18%{opacity:1}100%{opacity:0;transform:scale(1.7) rotate(38deg)}}
-.dice-ring{position:absolute;left:50%;top:45%;width:170px;height:170px;margin:-85px;border-radius:50%;border:5px solid rgba(245,185,66,.95);opacity:0;pointer-events:none}
-.dice-ring.r2{border-color:#fff;border-width:3px}.dice-ring.r3{border-color:rgba(255,120,60,.9)}
+.dice-ring{position:absolute;left:50%;top:45%;width:170px;height:170px;margin:-85px;border-radius:50%;border:5px solid rgba(192,132,252,.98);box-shadow:0 0 34px rgba(168,85,247,.9),inset 0 0 28px rgba(168,85,247,.65);opacity:0;pointer-events:none}
+.dice-ring.r2{border-color:#f5f3ff;border-width:3px}.dice-ring.r3{border-color:rgba(217,70,239,.95)}
 #dicePop.landed .dice-ring{animation:diceRing .7s cubic-bezier(.17,.84,.44,1) both}
 #dicePop.landed .dice-ring.r2{animation-delay:.07s}#dicePop.landed .dice-ring.r3{animation-delay:.15s}
 @keyframes diceRing{0%{transform:scale(.3);opacity:1}100%{transform:scale(3.8);opacity:0}}
 .dice-particles{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 .dice-particles span{position:absolute;left:50%;top:45%;width:var(--s,7px);height:var(--h,7px);background:var(--c,#f5b942);border-radius:var(--br,2px);opacity:0;will-change:transform,opacity;box-shadow:0 0 12px var(--c,#f5b942)}
 .dice-trail{position:absolute;top:45%;height:10px;width:42vw;border-radius:999px;opacity:0;pointer-events:none;filter:blur(2px)}
-.dice-trail.left{right:52%;background:linear-gradient(90deg,transparent,rgba(255,211,77,.9),#fff)}
-.dice-trail.right{left:52%;background:linear-gradient(90deg,#fff,rgba(255,120,60,.9),transparent)}
+.dice-trail.left{right:52%;background:linear-gradient(90deg,transparent,rgba(255,45,85,.95),#ffb3c1);box-shadow:0 0 26px rgba(255,45,85,.95)}
+.dice-trail.right{left:52%;background:linear-gradient(90deg,#bfdbfe,rgba(59,130,246,.98),transparent);box-shadow:0 0 26px rgba(59,130,246,.95)}
 #dicePop.rolling .dice-trail{animation:diceTrail .62s ease-out both}
 @keyframes diceTrail{0%{opacity:0;transform:scaleX(.2)}35%{opacity:.95}100%{opacity:0;transform:scaleX(1)}}
 .dice-stage{position:relative;text-align:center;perspective:1000px;will-change:transform,opacity}
@@ -1086,7 +1086,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 #dicePop.landed .dice-stage{animation:diceShake .42s ease-out both}
 @keyframes diceShake{0%{transform:scale(1.14)}22%{transform:translate(-9px,5px) scale(1.06)}45%{transform:translate(8px,-5px)}70%{transform:translate(-4px,3px)}100%{transform:none}}
 .dice-big-pair{display:flex;gap:18px;justify-content:center;transform-style:preserve-3d}
-.dice-big{width:min(31vw,132px);height:min(31vw,132px);filter:drop-shadow(0 22px 24px rgba(0,0,0,.55));will-change:transform}
+.dice-big{width:min(31vw,132px);height:min(31vw,132px);will-change:transform}
+.dice-big:first-child{filter:drop-shadow(0 0 26px rgba(255,45,85,.95)) drop-shadow(0 22px 24px rgba(0,0,0,.55))}
+.dice-big:nth-child(2){filter:drop-shadow(0 0 26px rgba(59,130,246,.98)) drop-shadow(0 22px 24px rgba(0,0,0,.55))}
+#dicePop.landed .dice-big{filter:drop-shadow(0 0 34px rgba(168,85,247,.98)) drop-shadow(0 22px 24px rgba(0,0,0,.55))}
 .dice-big .die-svg{width:100%;height:100%}
 #dicePop.rolling .dice-big:first-child{animation:diceFlyLeft .64s cubic-bezier(.16,.84,.28,1) both}
 #dicePop.rolling .dice-big:nth-child(2){animation:diceFlyRight .64s cubic-bezier(.16,.84,.28,1) both}
@@ -1096,10 +1099,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 #dicePop.landed .dice-big:nth-child(2){animation:diceRecoilRight .5s cubic-bezier(.18,1.6,.32,1) both}
 @keyframes diceRecoilLeft{0%{transform:translate(8px,0) scale(1.08) rotate(5deg)}45%{transform:translate(-24px,-14px) scale(.96) rotate(-8deg)}100%{transform:none}}
 @keyframes diceRecoilRight{0%{transform:translate(-8px,0) scale(1.08) rotate(-5deg)}45%{transform:translate(24px,-14px) scale(.96) rotate(8deg)}100%{transform:none}}
-.dice-total{margin-top:20px;font-size:clamp(64px,18vw,104px);line-height:.95;font-weight:950;color:#fff;text-shadow:0 4px 0 #b45309,0 0 34px rgba(245,185,66,.95),0 14px 34px rgba(0,0,0,.7);opacity:0;transform:scale(.1)}
+.dice-total{margin-top:20px;font-size:clamp(64px,18vw,104px);line-height:.95;font-weight:950;color:#f5f3ff;text-shadow:0 4px 0 #6d28d9,0 0 18px #e9d5ff,0 0 42px rgba(168,85,247,1),0 0 84px rgba(124,58,237,.95),0 14px 34px rgba(0,0,0,.7);opacity:0;transform:scale(.1)}
 #dicePop.landed .dice-total{animation:diceTotalEmerge .58s cubic-bezier(.16,1.7,.3,1) .04s both}
 @keyframes diceTotalEmerge{0%{opacity:0;transform:translateY(46px) scale(.08) rotate(-14deg);filter:blur(8px)}55%{opacity:1;transform:translateY(-8px) scale(1.28) rotate(4deg);filter:blur(0)}100%{opacity:1;transform:none}}
-.dice-label{margin-top:12px;font-size:15px;font-weight:950;letter-spacing:.18em;text-transform:uppercase;color:#fde68a;text-shadow:0 2px 10px #000;opacity:0}
+.dice-label{margin-top:12px;font-size:15px;font-weight:950;letter-spacing:.18em;text-transform:uppercase;color:#e9d5ff;text-shadow:0 0 16px rgba(168,85,247,.95),0 2px 10px #000;opacity:0}
 #dicePop.landed .dice-label{animation:diceLabelIn .4s ease-out .18s both}
 @keyframes diceLabelIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .dice-hint{margin-top:14px;font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:rgba(255,255,255,.72)}
@@ -1258,7 +1261,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v57"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v58"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -1874,7 +1877,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var box = $("diceParticles"); if (!box) return;
     box.innerHTML = "";
     if (turnPopReducedMotion()) return;
-    var cols = ["#f5b942", "#ffffff", "#ff7847", "#fde68a", "#f5b942"];
+    var cols = ["#a855f7", "#e9d5ff", "#7c3aed", "#d946ef", "#c084fc", "#ffffff"];
     for (var i = 0; i < 72; i++) {
       var sp = document.createElement("span");
       var size = 4 + Math.random() * 8;
@@ -1912,8 +1915,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     el.setAttribute("aria-label", "Rolling dice");
     var faceIv = null;
     function setFaces(a, b) {
-      $("diceBig1").innerHTML = dieSvg(a, "");
-      $("diceBig2").innerHTML = dieSvg(b, "");
+      $("diceBig1").innerHTML = dieSvg(a, "", "red");
+      $("diceBig2").innerHTML = dieSvg(b, "", "blue");
     }
     if (reduced) {
       setFaces(item.d1, item.d2);
@@ -6584,7 +6587,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     } else {
       d1 = 5; d2 = 2; cls = "idle";
     }
-    el.innerHTML = dieSvg(d1, cls) + dieSvg(d2, cls) + total;
+    el.innerHTML = dieSvg(d1, cls, "red") + dieSvg(d2, cls, "blue") + total;
     el.setAttribute("aria-label", state.lastRoll && !rolling
       ? ("Dice " + d1 + " and " + d2 + ", total " + state.lastRoll.total)
       : "Dice");
@@ -7190,7 +7193,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   /* ---------- Rendering: Bottom-Right Map Dice & Turn Action Widget ---------- */
-  function dieSvg(val, cls) {
+  function dieSvg(val, cls, theme) {
     var pips = {
       1: [[16,16]],
       2: [[9,9],[23,23]],
@@ -7201,9 +7204,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }[val] || [[16,16]];
     var dots = "";
     for (var i = 0; i < pips.length; i++) {
-      dots += '<circle cx="' + pips[i][0] + '" cy="' + pips[i][1] + '" r="2.7" fill="#0f172a"/>';
+      dots += '<circle cx="' + pips[i][0] + '" cy="' + pips[i][1] + '" r="2.7" fill="' + (theme ? "#ffffff" : "#0f172a") + '"/>';
     }
-    return '<svg class="die-svg ' + (cls || "") + '" viewBox="0 0 32 32"><rect x="1.5" y="1.5" width="29" height="29" rx="6" fill="#d9e0e7" stroke="#93a5b5" stroke-width="1.5"/>' + dots + '</svg>';
+    var face = theme === "red" ? "#e11d48" : theme === "blue" ? "#2563eb" : "#d9e0e7";
+    var edge = theme === "red" ? "#ffb3c1" : theme === "blue" ? "#bfdbfe" : "#93a5b5";
+    var glow = theme ? '<rect x="4" y="4" width="24" height="24" rx="5" fill="rgba(255,255,255,.22)"/>' : "";
+    return '<svg class="die-svg ' + (cls || "") + '" viewBox="0 0 32 32"><rect x="1.5" y="1.5" width="29" height="29" rx="6" fill="' + face + '" stroke="' + edge + '" stroke-width="1.8"/>' + glow + dots + '</svg>';
   }
 
   function renderMapTurnWidget(d1Override, d2Override, rolling, pop) {
