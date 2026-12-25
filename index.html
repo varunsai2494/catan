@@ -322,6 +322,33 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   border-radius: 50%; background: var(--crimson); border: 1.5px solid #0b1622;
 }
 
+/* Always-visible sticky action bar: in layout flow (board shrinks for it,
+   never scrolls away) with a z-index above the hand drawer (60), trade
+   sheet (90), modals (120) and toast (900), so the primary action —
+   Roll / End Turn / Discard now / Move robber / Steal — can never be
+   hidden below an open panel and make the game look stuck. */
+#stickyActionBar {
+  position: relative; z-index: 1000; flex-shrink: 0;
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px;
+  background: linear-gradient(180deg, rgba(24,45,66,0.98), rgba(13,27,42,0.98));
+  border-top: 1.5px solid rgba(245,185,66,0.55);
+  box-shadow: 0 -6px 18px rgba(0,0,0,0.45);
+}
+.sab-phase { flex: 1; min-width: 0; }
+.sab-title {
+  font-weight: 800; font-size: 14px; line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sab-sub {
+  font-size: 11.5px; color: var(--muted); line-height: 1.25;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#stickyPrimaryBtn {
+  flex-shrink: 0; min-width: 138px; padding: 12px 16px;
+  font-size: 15px; font-weight: 800; border-radius: 12px;
+}
+
 /* Slide-Up Private Hand Drawer */
 #drawerBackdrop {
   position: fixed; inset: 0; background: rgba(0,0,0,0.52); z-index: 50;
@@ -343,7 +370,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   padding: 12px 14px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0;
 }
 .drawer-title { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 15px; }
-.drawer-body { overflow-y: auto; padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 12px; }
+.drawer-body { overflow-y: auto; padding: 12px 14px 92px; display: flex; flex-direction: column; gap: 12px; }
 
 /* Lock Screen Inside Drawer */
 .lock-box {
@@ -418,7 +445,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   background: #122538; border-top: 1px solid rgba(255,255,255,0.2);
   border-radius: 20px 20px 0 0; box-shadow: 0 -14px 40px rgba(0,0,0,0.65);
   transform: translateY(105%); transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-  padding: 12px 14px calc(16px + var(--safe-bottom)); max-height: 85dvh; overflow-y: auto;
+  padding: 12px 14px calc(92px + var(--safe-bottom)); max-height: 85dvh; overflow-y: auto;
 }
 #tradeSheet.open { transform: translateY(0); }
 .trade-strip {
@@ -446,7 +473,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 /* Modals (Menu, Steal, Dev Picker, Victory) */
 .modal-backdrop {
   position: fixed; inset: 0; background: rgba(0,0,0,0.68); z-index: 120;
-  display: flex; align-items: center; justify-content: center; padding: 16px;
+  display: flex; align-items: center; justify-content: center; padding: 16px 16px 92px;
 }
 .modal-box {
   width: 100%; max-width: 420px; max-height: 82dvh; overflow-y: auto;
@@ -555,6 +582,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     <svg id="boardSvg" viewBox="0 0 600 580" xmlns="http://www.w3.org/2000/svg"></svg>
     <div id="mapTurnWidget"></div>
   </main>
+
+  <nav id="stickyActionBar" aria-label="Current action">
+    <div class="sab-phase">
+      <div id="sabTitle" class="sab-title">…</div>
+      <div id="sabSub" class="sab-sub"></div>
+    </div>
+    <button type="button" id="stickyPrimaryBtn" class="btn-ghost" disabled>…</button>
+  </nav>
 
   <nav id="bottomDock" aria-label="Player Hands"></nav>
 </div>
@@ -1348,7 +1383,25 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       return t;
     });
   }
+  /* Keep resourceCount/devCount in lockstep with the actual hand
+     breakdown wherever the hand is known locally (host, offline, own
+     merged private hand). A viewer's redacted opponents keep their
+     published counts — their local breakdown is empty by design.
+     Called before every save/publish/render so no panel (host private
+     hand included) can show a stale count after a steal/trade/build. */
+  function syncPlayerCounts(pl) {
+    if (!pl) return;
+    if (sync.room && rtc.role === "viewer" && pl.id !== sync.mySlot) return;
+    pl.resources = cloneHand(pl.resources);
+    pl.resourceCount = totalCards(pl.resources);
+    pl.devCount = (pl.devCards || []).length;
+  }
+  function syncAllPlayerCounts() {
+    if (!state || !Array.isArray(state.players)) return;
+    state.players.forEach(syncPlayerCounts);
+  }
   function publicStateForSync() {
+    syncAllPlayerCounts();
     var pub = JSON.parse(JSON.stringify(state));
     pub.devDeckCount = (state.devDeck || []).length;
     pub.devDeck = [];
@@ -1368,28 +1421,44 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function privatePayloadForSlot(slot) {
     var pl = getPlayer(slot);
     if (!pl) return null;
+    syncPlayerCounts(pl);
     return {
       v: 1, k: "private", room: sync.room, hostId: sync.hostId,
       seq: sync.seq, slot: slot, ts: Date.now(),
       player: {
         resources: cloneHand(pl.resources),
+        resourceCount: pl.resourceCount,
         devCards: JSON.parse(JSON.stringify(pl.devCards || [])),
+        devCount: pl.devCount,
         notices: (pl.notices || []).slice()
       }
     };
   }
+  /* Merge own private hand into the (redacted) public state. Returns
+     true only if something actually changed, so callers can re-render
+     on a private-only change (e.g. being stolen from) without
+     rebuilding panels on every heartbeat. */
   function mergePrivateIntoState() {
     if (!state || !sync.privateData || sync.mySlot === null) return false;
     if (sync.privateData.slot !== sync.mySlot) return false;
     var pl = getPlayer(sync.mySlot);
     if (!pl) return false;
-    pl.resources = cloneHand(sync.privateData.player.resources);
-    pl.devCards = JSON.parse(JSON.stringify(sync.privateData.player.devCards || []));
-    pl.notices = (sync.privateData.player.notices || []).slice();
-    pl.resourceCount = totalCards(pl.resources);
+    var before = JSON.stringify([pl.resources, pl.resourceCount,
+      pl.devCards, pl.devCount, pl.notices]);
+    var priv = sync.privateData.player || {};
+    if (priv.resources && typeof priv.resources === "object") {
+      pl.resources = cloneHand(priv.resources);
+      pl.resourceCount = totalCards(pl.resources);
+    } else if (typeof priv.resourceCount === "number") {
+      pl.resourceCount = Math.max(0, priv.resourceCount);
+    }
+    pl.devCards = JSON.parse(JSON.stringify(priv.devCards || []));
     pl.devCount = pl.devCards.length;
-    sync.diag.privateApplied++;
-    return true;
+    pl.notices = (priv.notices || []).slice();
+    var changed = JSON.stringify([pl.resources, pl.resourceCount,
+      pl.devCards, pl.devCount, pl.notices]) !== before;
+    if (changed) sync.diag.privateApplied++;
+    return changed;
   }
   function handlePrivateEnvelope(env) {
     if (!env || env.room !== sync.room || typeof env.slot !== "number") return;
@@ -1631,6 +1700,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       return reject("illegal/no-op in current phase");
     }
     sync.diag.actionsApplied++;
+    // Guarantee the host's own panels repaint after a remote action
+    // (e.g. P2 steals from host P1) even if that action path only
+    // saved state: counts synced, drawer/scoreboard/action bar fresh.
+    syncAllPlayerCounts();
+    renderAll();
     diagTouch();
   }
 
@@ -1857,7 +1931,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       sync.diag.hashSame++;
       rtc.viewerConnected = true;
       if (msg.lobby) adoptLobby(msg.lobby);
-      mergePrivateIntoState();
+      // Public board unchanged, but a private-only hand change (steal,
+      // trade) must still repaint the hand/scoreboard/action bar.
+      if (mergePrivateIntoState()) renderAll();
       updateSyncUI(); return;
     }
     var normalized = normalizeState(msg.state);
@@ -3258,6 +3334,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function saveState() {
     if (!state) return;
+    syncAllPlayerCounts();
     if (rtc.role === "host") {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
       broadcastStateToPeers();
@@ -3285,8 +3362,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       p.resources = cloneHand(p.resources);
       p.devCards = asArr(p.devCards);
       p.notices = asArr(p.notices);
-      if (typeof p.resourceCount !== "number") p.resourceCount = totalCards(p.resources);
-      if (typeof p.devCount !== "number") p.devCount = p.devCards.length;
+      // A non-empty breakdown is authoritative (full local hand); an
+      // empty one may be a viewer's redacted opponent, whose published
+      // count must be preserved. loadState() force-syncs local hands.
+      if (typeof p.resourceCount !== "number" || totalCards(p.resources) > 0) {
+        p.resourceCount = totalCards(p.resources);
+      }
+      if (typeof p.devCount !== "number" || p.devCards.length > 0) {
+        p.devCount = p.devCards.length;
+      }
     }
     if (raw.openTrade) {
       raw.openTrade.give = cloneHand(raw.openTrade.give);
@@ -3301,7 +3385,16 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     try {
       var s = localStorage.getItem(STORAGE_KEY);
       if (!s) return null;
-      return normalizeState(JSON.parse(s));
+      var loaded = normalizeState(JSON.parse(s));
+      if (loaded) {
+        // Local save holds full hands: counts must match breakdowns
+        // even for a hand that was stolen down to zero cards.
+        loaded.players.forEach(function (p) {
+          p.resourceCount = totalCards(p.resources);
+          p.devCount = (p.devCards || []).length;
+        });
+      }
+      return loaded;
     } catch (e) { return null; }
   }
 
@@ -3922,7 +4015,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     state.stealTargets = [];
     state.phase = "MAIN";
     closeModal();
-    saveState(); renderAll();
+    syncAllPlayerCounts();
+    saveState(); renderAll(); // repaints scoreboard + open private hand + action bar
   }
   /* Repair a STEAL phase with nobody stealable (0-card victims, stale or
      resumed state, empty target list). Authoritative clients (host /
@@ -4102,8 +4196,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var stolen = pool[Math.floor(Math.random() * pool.length)];
     victim.resources[stolen]--;
     ap.resources[stolen]++;
-    victim.resourceCount = totalCards(victim.resources);
-    ap.resourceCount = totalCards(ap.resources);
+    syncAllPlayerCounts(); // victim + thief counts/breakdowns, host panel included
     ap.notices.push("You stole 1 " + RES_META[stolen].icon + " " + RES_META[stolen].name + " from " + victim.name + ".");
     victim.notices.push(ap.name + " stole 1 " + RES_META[stolen].icon + " " + RES_META[stolen].name + " from you.");
     addLog(ap.name + " stole 1 card from " + victim.name + ".");
@@ -4616,6 +4709,87 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     $("bottomDock").innerHTML = html;
   }
 
+  /* ---------- Rendering: Always-Visible Sticky Action Bar ----------
+     One primary action for the current phase, always on screen above
+     the hand drawer / trade sheet / toast, so End Turn (etc.) is never
+     buried below an open panel and the game never looks stuck. */
+  function renderStickyActionBar() {
+    var bar = $("stickyActionBar"), btn = $("stickyPrimaryBtn");
+    if (!bar || !btn || !state) return;
+    var ap = activePlayer();
+    var d = { title: phaseLabel() + " · " + ap.name, sub: "", label: "Waiting…",
+              action: "", cls: "btn-ghost", disabled: true, pid: "" };
+    if (sync.room && !lobbyStarted()) {
+      d.title = "Lobby " + claimedCount() + "/" + (sync.lobby ? sync.lobby.size : "?") +
+        " · " + phaseLabel();
+      d.sub = "No moves until the lobby is full or the host starts";
+      d.label = "Waiting for players…";
+    } else if (state.phase === "DISCARD") {
+      var mine = null, names = [];
+      state.discardQueue.forEach(function (q) {
+        names.push(playerName(q.playerId) + " (" + q.needed + ")");
+        if (!mine && canActFor(q.playerId)) mine = q;
+      });
+      d.title = "Discard (>7) · Rolled 7";
+      if (mine) {
+        d.sub = "You must discard exactly " + mine.needed + " card(s)";
+        d.label = "Discard now";
+        d.action = "discard"; d.cls = "btn-danger"; d.disabled = false;
+        d.pid = String(mine.playerId);
+      } else {
+        d.sub = "Waiting for discards: " + names.join(", ");
+        d.label = "Waiting for discard…";
+      }
+    } else if (sync.room && !canActFor(ap.id)) {
+      d.sub = "Waiting for " + ap.name +
+        (isBotSlot(ap.id) ? " 🤖 (auto-plays)" : " to move");
+      d.label = "Waiting for " + ap.name + "…";
+    } else if (state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") {
+      var step = state.setupStep === "SETTLEMENT" ? "settlement" : "road";
+      d.sub = "Tap a highlighted spot on the board";
+      d.label = "Place " + step;
+      d.action = "showBoard"; d.cls = "btn-primary"; d.disabled = false;
+    } else if (state.phase === "PRE_ROLL") {
+      d.sub = ap.name + " to roll" +
+        (sync.room ? " (you)" : "");
+      d.label = ui.isRolling ? "Rolling…" : "🎲 Roll Dice";
+      d.action = "roll"; d.cls = "btn-gold"; d.disabled = !!ui.isRolling;
+    } else if (state.phase === "MOVE_ROBBER") {
+      d.sub = "Tap a highlighted hex to block it";
+      d.label = "Move robber";
+      d.action = "showBoard"; d.cls = "btn-danger"; d.disabled = false;
+    } else if (state.phase === "STEAL") {
+      d.sub = "Choose an adjacent player to steal 1 card from";
+      d.label = "Steal";
+      d.action = "steal"; d.cls = "btn-danger"; d.disabled = false;
+    } else if (state.phase === "MAIN") {
+      if (state.freeRoadsLeft > 0) {
+        d.sub = "Road Building: tap " + state.freeRoadsLeft + " highlighted edge(s)";
+        d.label = "Place road";
+        d.action = "showBoard"; d.cls = "btn-primary"; d.disabled = false;
+      } else {
+        d.sub = (ui.buildMode
+          ? "Placing " + ui.buildMode + " — tap the board, or end turn"
+          : "Build / trade from your hand, or end turn") +
+          (state.lastRoll ? " · Rolled " + state.lastRoll.total : "");
+        d.label = "End Turn →";
+        d.action = "endTurn"; d.cls = "btn-emerald"; d.disabled = false;
+      }
+    } else if (state.phase === "GAME_OVER") {
+      var w = getPlayer(state.winnerId);
+      d.title = "Game Over" + (w ? " · " + w.name + " wins" : "");
+      d.sub = "Start a new game from the menu";
+      d.label = "Game over";
+    }
+    $("sabTitle").textContent = d.title;
+    $("sabSub").textContent = d.sub;
+    btn.textContent = d.label;
+    btn.className = d.cls;
+    btn.disabled = d.disabled;
+    btn.setAttribute("data-sticky-action", d.action);
+    btn.setAttribute("data-sticky-pid", d.pid);
+  }
+
   /* ---------- Rendering: Bottom-Right Map Dice & Turn Action Widget ---------- */
   function dieSvg(val, cls) {
     var pips = {
@@ -4636,6 +4810,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function renderMapTurnWidget(d1Override, d2Override, rolling, pop) {
     var w = $("mapTurnWidget");
     if (!w || !state) return;
+    renderStickyActionBar(); // keep Roll/Rolling… + phase in sync mid-roll
     if (sync.room && !canActFor(activePlayer().id)) {
       var vBadge = state.lastRoll ? ('<div class="mini-dice-badge">' + dieSvg(state.lastRoll.d1, "") + dieSvg(state.lastRoll.d2, "") + '<span>' + state.lastRoll.total + '</span></div>') : "";
       var waitingFor = !lobbyStarted() ? "Lobby waiting" : ("Waiting for " + activePlayer().name);
@@ -4900,9 +5075,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (ui.drawerPlayerId === null) return;
     var p = getPlayer(ui.drawerPlayerId);
     if (!p) return;
+    syncPlayerCounts(p);
     $("drawerDot").style.background = colorHex(p.color);
     $("drawerName").textContent = p.name + " (" +
-      (canViewHand(p.id) ? calcTotalVP(p.id) + " VP total" : calcPublicVP(p.id) + " VP public") + ")";
+      (canViewHand(p.id) ? calcTotalVP(p.id) + " VP total" : calcPublicVP(p.id) + " VP public") +
+      " · " + effectiveCardCount(p) + " cards)";
     var body = $("drawerBody");
 
     // Lock screen if needed
@@ -5229,12 +5406,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
     $("setupScreen").classList.add("hidden");
     $("gameScreen").classList.remove("hidden");
+    syncAllPlayerCounts();
     renderTopBar();
     renderSyncButton();
     renderScoreboard();
     renderBanners();
     renderBoard();
     renderMapTurnWidget();
+    renderStickyActionBar();
     renderBottomDock();
     renderDrawer();
     renderTradeSheet();
@@ -5336,6 +5515,21 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     $("mapTurnWidget").addEventListener("click", function (ev) {
       if (ev.target.closest("#mapRollBtn")) { triggerDiceRoll(); return; }
       if (ev.target.closest("#mapEndTurnBtn")) { endTurn(); }
+    });
+
+    // Always-visible sticky action bar (above drawer/trade/toast)
+    $("stickyPrimaryBtn").addEventListener("click", function () {
+      var btn = $("stickyPrimaryBtn");
+      var action = btn.getAttribute("data-sticky-action");
+      if (!action || btn.disabled) return;
+      if (action === "roll") { closeTradeSheet(); closeDrawer(); triggerDiceRoll(); }
+      else if (action === "endTurn") { closeTradeSheet(); endTurn(); }
+      else if (action === "discard") {
+        var pid = Number(btn.getAttribute("data-sticky-pid"));
+        if (isFinite(pid)) openDrawer(pid);
+      }
+      else if (action === "steal") { closeTradeSheet(); closeDrawer(); showStealModal(); }
+      else if (action === "showBoard") { closeTradeSheet(); closeDrawer(); renderAll(); }
     });
 
     // Drawer Events
