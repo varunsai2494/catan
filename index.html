@@ -876,7 +876,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   };
 
 
-  /* ---------- Live Sync via MQTT over Secure WebSocket (room code) ---------- */
+  /* ---------- Live Sync via MQTT + ntfy.sh HTTPS (room code) ---------- */
   /* Manual WebRTC SDP exchange failed across NATs (no usable relay), so sync
      now goes through public MQTT brokers over wss:// (port 443/8084/8884/8081),
      which works across different networks with no port forwarding. Host and
@@ -886,7 +886,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
      joins late (or reloads) gets the current board immediately. Anyone who
      knows the 6-character room code can view the board, so treat it like a
      password. If the MQTT library CDN is unreachable, the game itself is
-     unaffected: sync simply reports an error and pass-and-play continues. */
+     unaffected: sync simply reports an error and pass-and-play continues.
+     In parallel, an HTTPS fallback runs over ntfy.sh pub/sub (plain fetch
+     POST + EventSource/polling, no library, no WebSocket): the host POSTs
+     the gzip+base64 state, chunked under ntfy's 4 KB message limit, to
+     topic catan-sync-<CODE> on every change plus a 10 s heartbeat, and the
+     viewer subscribes via SSE with JSON polling as a further fallback.
+     Either transport delivering/connecting turns the status Live, so sync
+     still works where WSS or the mqtt.js CDN is blocked. */
   var SYNC_BROKERS = [
     "wss://broker.emqx.io:8084/mqtt",
     "wss://broker.hivemq.com:8884/mqtt",
@@ -899,6 +906,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     "https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js"
   ];
   var SYNC_ROOM_KEY = "catan_sync_room_v1";
+  var NTFY_BASE = "https://ntfy.sh";
+  var NTFY_CHUNK_CHARS = 3400; // + JSON envelope stays under ntfy's 4096-byte cap
   var rtc = {
     role: "host",          // 'host' | 'viewer'
     viewerConnected: false
@@ -918,7 +927,31 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     libPromise: null,
     generation: 0,         // invalidates stale async connects after stop/restart
     draftCode: "",
-    announced: false
+    announced: false,
+    startedAt: 0,
+    mqttLive: false,
+    ntfyLive: false,       // derived: any ntfy channel below is up
+    ntfySseOpen: false,
+    ntfyPollOk: false,
+    ntfyPostOk: false,
+    ntfyLastOkAt: 0,
+    ntfyEs: null,          // viewer: state EventSource
+    ntfyPresenceEs: null,  // host: presence EventSource
+    ntfyPollTimer: null,
+    ntfyPollGen: 0,
+    ntfyPollBusy: false,
+    ntfyPollTicks: 0,
+    ntfyLastMsgAt: 0,
+    ntfyLastPollAt: 0,
+    ntfySeenIds: {},       // ntfy message id -> 1 (poll/SSE dedupe)
+    ntfyChunks: {},        // "hostId:seq" -> partial chunk assembly
+    ntfyLastHash: "",      // host: hash of last state POSTed to ntfy
+    ntfyLastPublishAt: 0,
+    ntfyPublishBusy: false,
+    ntfyPending: null,     // host: latest queued ntfy publish (coalesced)
+    ntfyBackoffUntil: 0,
+    ntfyLastPresenceAt: 0,
+    lastStateHash: ""      // viewer: hash of last applied state (skip re-render)
   };
 
   function syncRandomId() {
@@ -955,6 +988,121 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
   function syncStateTopic() { return "catan-sync-" + sync.room + "/state"; }
   function syncPresenceTopic(id) { return "catan-sync-" + sync.room + "/presence/" + id; }
+  function ntfyStateTopic() { return "catan-sync-" + sync.room; }
+  function ntfyPresenceTopic() { return "catan-sync-" + sync.room + "-presence"; }
+  function syncHash(str) {
+    var h1 = 5381, h2 = 52711;
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      h1 = ((h1 << 5) + h1 + c) | 0;
+      h2 = ((h2 << 5) + h2) ^ c;
+    }
+    return str.length + ":" + (h1 >>> 0).toString(36) + "." + (h2 >>> 0).toString(36);
+  }
+  function bytesToB64(bytes) {
+    var bin = "";
+    for (var i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  }
+  function b64ToBytes(b64) {
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  function utf8ToBytes(text) {
+    if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(text);
+    var bin = unescape(encodeURIComponent(text));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  function bytesToUtf8(bytes) {
+    if (typeof TextDecoder !== "undefined") return new TextDecoder().decode(bytes);
+    var bin = "";
+    for (var i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return decodeURIComponent(escape(bin));
+  }
+  function pipeThroughBytes(bytes, transform) {
+    var writer = transform.writable.getWriter();
+    writer.write(bytes);
+    writer.close();
+    return new Response(transform.readable).arrayBuffer()
+      .then(function (buf) { return new Uint8Array(buf); });
+  }
+  /* gzip+base64 when CompressionStream exists, plain utf8+base64 otherwise. */
+  function compressText(text) {
+    var bytes = utf8ToBytes(text);
+    if (typeof CompressionStream !== "undefined") {
+      try {
+        return pipeThroughBytes(bytes, new CompressionStream("gzip"))
+          .then(function (gz) { return { enc: "gzip+b64", data: bytesToB64(gz) }; })
+          .catch(function () { return { enc: "utf8+b64", data: bytesToB64(bytes) }; });
+      } catch (e) { /* fall through */ }
+    }
+    return Promise.resolve({ enc: "utf8+b64", data: bytesToB64(bytes) });
+  }
+  function decompressText(enc, data) {
+    var bytes;
+    try { bytes = b64ToBytes(data); } catch (e) { return Promise.reject(e); }
+    if (enc === "gzip+b64") {
+      if (typeof DecompressionStream === "undefined") {
+        return Promise.reject(new Error("gzip unsupported in this browser"));
+      }
+      try {
+        return pipeThroughBytes(bytes, new DecompressionStream("gzip"))
+          .then(function (raw) { return bytesToUtf8(raw); });
+      } catch (e) { return Promise.reject(e); }
+    }
+    try { return Promise.resolve(bytesToUtf8(bytes)); }
+    catch (e2) { return Promise.reject(e2); }
+  }
+  /* Status is Live when EITHER transport is up; announce only once. */
+  function refreshSyncStatus(gen, role) {
+    if (gen !== sync.generation || !sync.room) return;
+    sync.ntfyLive = !!(sync.ntfySseOpen || sync.ntfyPollOk || sync.ntfyPostOk);
+    if (sync.mqttLive || sync.ntfyLive) {
+      sync.status = "live";
+      if (role === "viewer") rtc.viewerConnected = true;
+      if (!sync.announced) {
+        sync.announced = true;
+        showToast(role === "host"
+          ? ("Sharing live — room code " + sync.room)
+          : ("Joined room " + sync.room + " — waiting for host board…"));
+      }
+    } else if (sync.status === "live") {
+      sync.status = "connecting";
+      if (role === "viewer") rtc.viewerConnected = false;
+    }
+    updateSyncUI();
+  }
+  /* Shared by MQTT and ntfy: validate, dedupe by seq + state hash, apply. */
+  function applySyncStateMessage(msg, gen) {
+    if (gen !== sync.generation) return;
+    if (!msg || msg.type !== "STATE_SYNC" || !msg.state) return;
+    if (msg.room && msg.room !== sync.room) return;
+    // Same update arrives once per broker/transport; apply each seq once.
+    if (msg.hostId === sync.lastHostId && typeof msg.seq === "number" && msg.seq <= sync.lastSeq) return;
+    var hash = syncHash(JSON.stringify(msg.state));
+    sync.lastHostId = msg.hostId || "";
+    if (typeof msg.seq === "number") sync.lastSeq = msg.seq;
+    sync.status = "live";
+    rtc.viewerConnected = true;
+    if (sync.received && hash === sync.lastStateHash) { updateSyncUI(); return; }
+    var normalized = normalizeState(msg.state);
+    if (!normalized) return;
+    sync.lastStateHash = hash;
+    state = normalized;
+    var first = !sync.received;
+    sync.received = true;
+    if (first) { showToast("Connected to Host! Live syncing…"); closeModal(); }
+    renderAll();
+    updateSyncUI();
+  }
   function syncConnectedCount() {
     var c = 0;
     for (var i = 0; i < sync.clients.length; i++) if (sync.clients[i].connected) c++;
@@ -1022,21 +1170,133 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     return sync.libPromise;
   }
 
-  function publishSyncState() {
+  function publishSyncState(forceNtfy) {
     if (rtc.role !== "host" || !sync.room || !state) return;
     sync.seq++;
-    var payload = JSON.stringify({
+    var payloadObj = {
       type: "STATE_SYNC", room: sync.room, hostId: sync.hostId,
       seq: sync.seq, sentAt: Date.now(), state: state
-    });
+    };
+    var payload = JSON.stringify(payloadObj);
     for (var i = 0; i < sync.clients.length; i++) {
       var c = sync.clients[i];
       if (c.connected) {
         try { c.publish(syncStateTopic(), payload, { qos: 1, retain: true }); } catch (e) {}
       }
     }
+    publishNtfyState(payloadObj, payload, syncHash(JSON.stringify(state)),
+      sync.generation, !!forceNtfy);
   }
-  function broadcastStateToPeers() { publishSyncState(); }
+  function broadcastStateToPeers() { publishSyncState(false); }
+
+  /* ---- ntfy.sh HTTPS fallback transport (parallel to MQTT) ---- */
+  function ntfyFetch(url, opts) {
+    // Timeout so a hanging request cannot stall the publish queue / poller.
+    if (typeof AbortController === "undefined") return fetch(url, opts);
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 8000);
+    opts = opts || {};
+    opts.signal = ctrl.signal;
+    return fetch(url, opts).then(function (res) {
+      clearTimeout(timer);
+      return res;
+    }, function (err) {
+      clearTimeout(timer);
+      throw err;
+    });
+  }
+  function ntfyPost(topic, body) {
+    // text/plain keeps this a CORS-simple request (no preflight).
+    return ntfyFetch(NTFY_BASE + "/" + topic, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=UTF-8" },
+      body: body
+    }).then(function (res) {
+      if (!res.ok) throw new Error("ntfy HTTP " + res.status);
+      return res;
+    });
+  }
+
+  /* Host: POST compressed state, chunked. Dedupes unchanged state within
+     9 s (the 10 s heartbeat forces a repost so late/SSE-only viewers and
+     ntfy's cache always have a fresh copy); bursts coalesce to the latest. */
+  function publishNtfyState(payloadObj, payload, hash, gen, force) {
+    if (typeof fetch === "undefined" || !sync.room) return;
+    var now = Date.now();
+    if (!force && hash === sync.ntfyLastHash && now - sync.ntfyLastPublishAt < 9000) return;
+    if (now < sync.ntfyBackoffUntil) return;
+    sync.ntfyPending = {
+      payload: payload, hash: hash, seq: payloadObj.seq,
+      room: sync.room, hostId: sync.hostId, gen: gen, force: force
+    };
+    if (!sync.ntfyPublishBusy) processNtfyPublishQueue();
+  }
+  function processNtfyPublishQueue() {
+    var job = sync.ntfyPending;
+    sync.ntfyPending = null;
+    if (!job) { sync.ntfyPublishBusy = false; return; }
+    sync.ntfyPublishBusy = true;
+    if (job.gen !== sync.generation || job.room !== sync.room) {
+      processNtfyPublishQueue();
+      return;
+    }
+    if (!job.force && job.hash === sync.ntfyLastHash &&
+        Date.now() - sync.ntfyLastPublishAt < 9000) {
+      processNtfyPublishQueue();
+      return;
+    }
+    compressText(job.payload).then(function (packed) {
+      var chunks = [];
+      for (var i = 0; i < packed.data.length; i += NTFY_CHUNK_CHARS) {
+        chunks.push(packed.data.slice(i, i + NTFY_CHUNK_CHARS));
+      }
+      if (!chunks.length) chunks.push("");
+      var chain = Promise.resolve();
+      chunks.forEach(function (chunk, idx) {
+        chain = chain.then(function () {
+          if (job.gen !== sync.generation) throw new Error("superseded");
+          return ntfyPost("catan-sync-" + job.room, JSON.stringify({
+            v: 1, k: "state", room: job.room, hostId: job.hostId,
+            seq: job.seq, part: idx, parts: chunks.length,
+            enc: packed.enc, data: chunk
+          }));
+        });
+      });
+      return chain;
+    }).then(function () {
+      if (job.gen !== sync.generation) return;
+      sync.ntfyLastHash = job.hash;
+      sync.ntfyLastPublishAt = Date.now();
+      sync.ntfyPostOk = true;
+      sync.ntfyLastOkAt = Date.now();
+      refreshSyncStatus(job.gen, "host");
+    }).catch(function (err) {
+      if (job.gen !== sync.generation) return;
+      // Rate-limited or offline: back off, heartbeat retries; MQTT may carry.
+      var msg = String(err && err.message || err);
+      sync.ntfyBackoffUntil = Date.now() + (msg.indexOf("429") >= 0 ? 60000 : 15000);
+      sync.ntfyPostOk = false;
+      refreshSyncStatus(job.gen, "host");
+    }).then(function () {
+      processNtfyPublishQueue();
+    });
+  }
+
+  function publishNtfyPresence(gen, leave) {
+    if (typeof fetch === "undefined" || !sync.room) return;
+    var now = Date.now();
+    if (!leave && now - sync.ntfyLastPresenceAt < 9000) return;
+    sync.ntfyLastPresenceAt = now;
+    ntfyPost(ntfyPresenceTopic(), JSON.stringify({
+      v: 1, k: leave ? "leave" : "presence", room: sync.room,
+      clientId: sync.clientId, ts: now
+    })).then(function () {
+      if (gen !== sync.generation) return;
+      sync.ntfyPostOk = true;
+      sync.ntfyLastOkAt = Date.now();
+      refreshSyncStatus(gen, "viewer");
+    }).catch(function () { /* MQTT presence / next heartbeat may carry */ });
+  }
 
   function publishSyncPresence() {
     if (rtc.role !== "viewer" || !sync.room) return;
@@ -1046,6 +1306,222 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         try { c.publish(syncPresenceTopic(sync.clientId), "1", { qos: 0, retain: true }); } catch (e) {}
       }
     }
+    publishNtfyPresence(sync.generation, false);
+  }
+
+  /* Viewer: reassemble chunked state envelopes. Returns the completed
+     {seq, hostId, enc, data} or null while parts are still missing. */
+  function feedNtfyStateEnvelope(env) {
+    if (!env || env.v !== 1 || env.k !== "state" || env.room !== sync.room) return null;
+    if (typeof env.data !== "string" || typeof env.seq !== "number") return null;
+    var parts = Math.floor(env.parts), part = Math.floor(env.part);
+    if (!(parts >= 1 && parts <= 64 && part >= 0 && part < parts)) return null;
+    if (env.hostId === sync.lastHostId && env.seq <= sync.lastSeq) return null;
+    var key = String(env.hostId || "") + ":" + env.seq;
+    var entry = sync.ntfyChunks[key];
+    if (!entry || entry.total !== parts) {
+      entry = sync.ntfyChunks[key] = {
+        total: parts, got: 0, enc: env.enc, ts: Date.now(),
+        seq: env.seq, hostId: env.hostId || "", pieces: new Array(parts)
+      };
+    }
+    if (entry.pieces[part] === undefined) { entry.pieces[part] = env.data; entry.got++; }
+    entry.ts = Date.now();
+    // Prune stale / superseded partial assemblies.
+    var keys = Object.keys(sync.ntfyChunks);
+    for (var i = 0; i < keys.length; i++) {
+      var e = sync.ntfyChunks[keys[i]];
+      if (keys[i] !== key && (Date.now() - e.ts > 120000 || keys.length > 20)) {
+        delete sync.ntfyChunks[keys[i]];
+      }
+    }
+    if (entry.got < entry.total) return null;
+    delete sync.ntfyChunks[key];
+    return { seq: entry.seq, hostId: entry.hostId, enc: entry.enc, data: entry.pieces.join("") };
+  }
+  function decodeAndApplyNtfyState(done, gen) {
+    if (!done) return;
+    decompressText(done.enc, done.data).then(function (text) {
+      var msg;
+      try { msg = JSON.parse(text); } catch (e) { return; }
+      applySyncStateMessage(msg, gen);
+    }).catch(function () { /* corrupt/unsupported chunk set; next heartbeat resends */ });
+  }
+  function handleNtfyStateEnvelope(env, gen) {
+    if (!env || env.room !== sync.room) return;
+    if (env.k === "stop") {
+      if (typeof env.seq === "number" && env.hostId === sync.lastHostId && env.seq < sync.lastSeq) return;
+      rtc.viewerConnected = false;
+      if (sync.status === "live" && !sync.mqttLive) sync.status = "connecting";
+      showToast("Host stopped sharing.");
+      updateSyncUI();
+      renderAll();
+      return;
+    }
+    decodeAndApplyNtfyState(feedNtfyStateEnvelope(env), gen);
+  }
+  function handleNtfyPresenceEnvelope(env, gen) {
+    if (gen !== sync.generation || !env || env.room !== sync.room || !env.clientId) return;
+    var before = activeViewerCount();
+    if (env.k === "presence") sync.viewers[env.clientId] = Date.now();
+    else if (env.k === "leave") delete sync.viewers[env.clientId];
+    else return;
+    if (activeViewerCount() !== before) updateSyncUI();
+  }
+  /* One ntfy message (SSE data or one poll line) -> envelope dispatch. */
+  function handleNtfyRawMessage(outer, gen, role, collect) {
+    if (!outer || outer.event !== "message" || typeof outer.message !== "string") {
+      if (outer && (outer.event === "open" || outer.event === "keepalive")) {
+        sync.ntfyLastOkAt = Date.now();
+      }
+      return;
+    }
+    if (outer.id) {
+      if (sync.ntfySeenIds[outer.id]) return;
+      if (Object.keys(sync.ntfySeenIds).length > 800) sync.ntfySeenIds = {};
+      sync.ntfySeenIds[outer.id] = 1;
+    }
+    sync.ntfyLastMsgAt = Date.now();
+    sync.ntfyLastOkAt = Date.now();
+    var env;
+    try { env = JSON.parse(outer.message); } catch (e) { return; }
+    if (role === "host") { handleNtfyPresenceEnvelope(env, gen); return; }
+    if (collect) {
+      // Poll batch (may hold many cached heartbeats): assemble all, but the
+      // caller applies only the newest complete state.
+      if (env && env.k === "state") {
+        var done = feedNtfyStateEnvelope(env);
+        if (done) collect.push(done);
+      } else {
+        handleNtfyStateEnvelope(env, gen);
+      }
+    } else {
+      handleNtfyStateEnvelope(env, gen);
+    }
+  }
+
+  function pollNtfy(gen, role, initial) {
+    if (typeof fetch === "undefined" || gen !== sync.generation || !sync.room) return;
+    if (sync.ntfyPollGen === gen && sync.ntfyPollBusy) return;
+    sync.ntfyPollGen = gen;
+    sync.ntfyPollBusy = true;
+    var topic = role === "host" ? ntfyPresenceTopic() : ntfyStateTopic();
+    var since = initial
+      ? "5m"
+      : String(Math.max(0, Math.floor((sync.ntfyLastPollAt || (Date.now() - 15000)) / 1000) - 2));
+    sync.ntfyLastPollAt = Date.now();
+    ntfyFetch(NTFY_BASE + "/" + topic + "/json?poll=1&since=" + encodeURIComponent(since), {})
+      .then(function (res) {
+        if (!res.ok) throw new Error("ntfy HTTP " + res.status);
+        return res.text();
+      })
+      .then(function (text) {
+        if (gen !== sync.generation) return;
+        sync.ntfyPollOk = true;
+        sync.ntfyLastOkAt = Date.now();
+        refreshSyncStatus(gen, role);
+        var collect = role === "viewer" ? [] : null;
+        var lines = String(text || "").split("\n");
+        for (var i = 0; i < lines.length; i++) {
+          if (!lines[i]) continue;
+          var outer;
+          try { outer = JSON.parse(lines[i]); } catch (e) { continue; }
+          handleNtfyRawMessage(outer, gen, role, collect);
+        }
+        if (collect && collect.length) {
+          collect.sort(function (a, b) { return a.seq - b.seq; });
+          decodeAndApplyNtfyState(collect[collect.length - 1], gen);
+        }
+      })
+      .catch(function () {
+        if (gen !== sync.generation) return;
+        sync.ntfyPollOk = false;
+        refreshSyncStatus(gen, role);
+      })
+      .then(function () {
+        if (sync.ntfyPollGen === gen) sync.ntfyPollBusy = false;
+      });
+  }
+
+  function openNtfyEventSource(gen, role) {
+    if (typeof EventSource === "undefined") return;
+    var topic = role === "host" ? ntfyPresenceTopic() : ntfyStateTopic();
+    var url = NTFY_BASE + "/" + topic + "/sse" + (role === "host" ? "?since=2m" : "");
+    var es;
+    try { es = new EventSource(url); } catch (e) { return; }
+    if (role === "host") sync.ntfyPresenceEs = es; else sync.ntfyEs = es;
+    es.onopen = function () {
+      if (gen !== sync.generation) { try { es.close(); } catch (e) {} return; }
+      sync.ntfySseOpen = true;
+      sync.ntfyLastOkAt = Date.now();
+      refreshSyncStatus(gen, role);
+    };
+    es.onmessage = function (ev) {
+      if (gen !== sync.generation) return;
+      sync.ntfySseOpen = true;
+      sync.ntfyLastOkAt = Date.now();
+      refreshSyncStatus(gen, role);
+      var outer;
+      try { outer = JSON.parse(ev.data); } catch (e) { return; }
+      handleNtfyRawMessage(outer, gen, role, null);
+    };
+    if (es.addEventListener) {
+      var onPing = function () {
+        if (gen !== sync.generation) return;
+        sync.ntfySseOpen = true;
+        sync.ntfyLastOkAt = Date.now();
+        refreshSyncStatus(gen, role);
+      };
+      es.addEventListener("open", onPing);
+      es.addEventListener("keepalive", onPing);
+    }
+    es.onerror = function () {
+      if (gen !== sync.generation) return;
+      // EventSource auto-reconnects; polling carries meanwhile. If it gave
+      // up entirely (readyState CLOSED), the poll timer reopens it.
+      sync.ntfySseOpen = false;
+      refreshSyncStatus(gen, role);
+    };
+  }
+
+  function stopNtfyTransports() {
+    if (sync.ntfyEs) { try { sync.ntfyEs.close(); } catch (e) {} sync.ntfyEs = null; }
+    if (sync.ntfyPresenceEs) {
+      try { sync.ntfyPresenceEs.close(); } catch (e) {}
+      sync.ntfyPresenceEs = null;
+    }
+    if (sync.ntfyPollTimer) { clearInterval(sync.ntfyPollTimer); sync.ntfyPollTimer = null; }
+    sync.ntfySseOpen = false;
+    sync.ntfyPollOk = false;
+    sync.ntfyPostOk = false;
+    sync.ntfyLive = false;
+    sync.ntfyPending = null;
+    sync.ntfyChunks = {};
+    sync.ntfySeenIds = {};
+  }
+
+  /* Start the HTTPS fallback immediately, independent of the MQTT library,
+     so a blocked CDN/WSS never leaves sync stuck on Connecting. */
+  function startNtfy(gen, role) {
+    stopNtfyTransports();
+    sync.ntfyPollTicks = 0;
+    sync.ntfyLastPollAt = 0;
+    sync.ntfyLastMsgAt = 0;
+    openNtfyEventSource(gen, role);
+    pollNtfy(gen, role, true);
+    if (role === "viewer") publishNtfyPresence(gen, false);
+    sync.ntfyPollTimer = setInterval(function () {
+      if (gen !== sync.generation) return;
+      sync.ntfyPollTicks++;
+      // Reopen an EventSource that gave up; poll while SSE is down, while
+      // the viewer still has no board, and periodically as a safety net.
+      var es = role === "host" ? sync.ntfyPresenceEs : sync.ntfyEs;
+      if (!es || es.readyState === 2) openNtfyEventSource(gen, role);
+      var needPoll = !sync.ntfySseOpen ||
+        (role === "viewer" && !sync.received) ||
+        sync.ntfyPollTicks % 6 === 0;
+      if (needPoll) pollNtfy(gen, role, false);
+    }, 5000);
   }
 
   function endSyncClients() {
@@ -1068,8 +1544,35 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.lastHostId = "";
     sync.viewers = {};
     sync.announced = false;
+    sync.startedAt = Date.now();
+    sync.mqttLive = false;
+    sync.lastStateHash = "";
+    sync.ntfyLastHash = "";
+    sync.ntfyLastPublishAt = 0;
+    sync.ntfyBackoffUntil = 0;
+    sync.ntfyLastPresenceAt = 0;
     try { localStorage.setItem(SYNC_ROOM_KEY, JSON.stringify({ role: role, room: room })); } catch (e) {}
     updateSyncUI();
+
+    /* Heartbeat + HTTPS fallback start now, independent of the MQTT
+       library: a blocked CDN/WSS must not leave sync stuck Connecting. */
+    sync.heartbeat = setInterval(function () {
+      if (gen !== sync.generation) return;
+      if (role === "host") {
+        var before = activeViewerCount();
+        publishSyncState(true); // MQTT retained + forced ntfy heartbeat repost
+        if (activeViewerCount() !== before) updateSyncUI();
+      } else {
+        publishSyncPresence();
+      }
+      if (!sync.mqttLive && !sync.ntfyLive &&
+          Date.now() - sync.startedAt > 30000 && sync.status !== "error") {
+        sync.status = "error"; // both transports down; retries continue
+        updateSyncUI();
+      }
+    }, 10000);
+    startNtfy(gen, role);
+    if (role === "host") publishSyncState(true);
 
     loadMqttLib().then(function (mqttLib) {
       if (gen !== sync.generation) return;
@@ -1092,21 +1595,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
         client.on("connect", function () {
           if (gen !== sync.generation) { try { client.end(true); } catch (e) {} return; }
-          sync.status = "live";
+          sync.mqttLive = true;
           if (role === "host") {
             try { client.subscribe("catan-sync-" + sync.room + "/presence/+", { qos: 0 }); } catch (e) {}
-            publishSyncState();
+            publishSyncState(false);
           } else {
             try { client.subscribe(syncStateTopic(), { qos: 1 }); } catch (e) {}
             publishSyncPresence();
           }
-          if (!sync.announced) {
-            sync.announced = true;
-            showToast(role === "host"
-              ? ("Sharing live — room code " + sync.room)
-              : ("Joined room " + sync.room + " — waiting for host board…"));
-          }
-          updateSyncUI();
+          refreshSyncStatus(gen, role);
         });
 
         client.on("message", function (topic, message) {
@@ -1125,57 +1622,47 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
           if (!text) return; // retained state cleared (host stopped)
           var msg;
           try { msg = JSON.parse(text); } catch (e) { return; }
-          if (!msg || msg.type !== "STATE_SYNC" || !msg.state) return;
-          if (msg.room && msg.room !== sync.room) return;
-          // Same update arrives once per broker; apply each seq only once.
-          if (msg.hostId === sync.lastHostId && typeof msg.seq === "number" && msg.seq <= sync.lastSeq) return;
-          var normalized = normalizeState(msg.state);
-          if (!normalized) return;
-          sync.lastHostId = msg.hostId || "";
-          sync.lastSeq = (typeof msg.seq === "number") ? msg.seq : sync.lastSeq;
-          state = normalized;
-          var first = !sync.received;
-          sync.received = true;
-          rtc.viewerConnected = true;
-          if (first) { showToast("Connected to Host! Live syncing…"); closeModal(); }
-          renderAll();
+          applySyncStateMessage(msg, gen);
         });
 
         function onDown() {
           if (gen !== sync.generation) return;
-          if (syncConnectedCount() === 0 && sync.status === "live") {
-            sync.status = "connecting";
-            if (role === "viewer") rtc.viewerConnected = false;
-            updateSyncUI();
-            renderAll();
-          }
+          sync.mqttLive = syncConnectedCount() > 0;
+          var wasLive = sync.status === "live";
+          refreshSyncStatus(gen, role); // stays Live if ntfy is carrying
+          if (wasLive && sync.status !== "live") renderAll();
         }
         client.on("close", onDown);
         client.on("offline", onDown);
         client.on("error", function () { /* other brokers / auto-reconnect carry on */ });
       });
 
-      sync.heartbeat = setInterval(function () {
-        if (gen !== sync.generation) return;
-        if (role === "host") {
-          var before = activeViewerCount();
-          publishSyncState(); // also restores retained state after any broker drop
-          if (activeViewerCount() !== before) updateSyncUI();
-        } else {
-          publishSyncPresence();
-        }
-      }, 15000);
-    }).catch(function (err) {
+    }).catch(function () {
       if (gen !== sync.generation) return;
-      sync.status = "error";
-      showToast("Sync unavailable: " + err.message);
-      updateSyncUI();
+      // MQTT library unreachable: ntfy HTTPS fallback keeps sync working.
+      sync.mqttLive = false;
+      refreshSyncStatus(gen, role);
     });
   }
 
   function stopSync(clearRetained) {
+    var prevRole = rtc.role, prevRoom = sync.room;
     sync.generation++;
     if (sync.heartbeat) { clearInterval(sync.heartbeat); sync.heartbeat = null; }
+    stopNtfyTransports();
+    if (typeof fetch !== "undefined" && prevRoom && clearRetained && prevRole === "host") {
+      try {
+        ntfyPost("catan-sync-" + prevRoom, JSON.stringify({
+          v: 1, k: "stop", room: prevRoom, hostId: sync.hostId, seq: sync.seq
+        })).catch(function () {});
+      } catch (e) {}
+    } else if (typeof fetch !== "undefined" && prevRoom && prevRole === "viewer") {
+      try {
+        ntfyPost("catan-sync-" + prevRoom + "-presence", JSON.stringify({
+          v: 1, k: "leave", room: prevRoom, clientId: sync.clientId, ts: Date.now()
+        })).catch(function () {});
+      } catch (e) {}
+    }
     if (clearRetained && rtc.role === "host" && sync.room) {
       for (var i = 0; i < sync.clients.length; i++) {
         var c = sync.clients[i];
@@ -1201,6 +1688,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.status = "idle";
     sync.received = false;
     sync.viewers = {};
+    sync.mqttLive = false;
+    sync.lastStateHash = "";
+    sync.ntfyLastHash = "";
     try { localStorage.removeItem(SYNC_ROOM_KEY); } catch (e) {}
   }
 
@@ -1238,7 +1728,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function syncStatusText() {
-    if (sync.status === "error") return "⚠ Sync unavailable — check internet, then try again.";
+    if (sync.status === "error") return "⚠ Sync unavailable — check internet; retrying automatically.";
     if (sync.status === "connecting") return "Connecting… (needs internet)";
     if (sync.status === "live") {
       if (rtc.role === "viewer") {
@@ -1272,7 +1762,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var existing = $("viewerRoomInput");
     if (existing) sync.draftCode = existing.value;
     var html = '<div data-sync-modal="1"><h3 class="modal-title">📡 Live Sync (Room Code)</h3>';
-    html += '<p style="margin:0 0 10px; font-size:12px; color:var(--muted);">Works across different networks — no copy-pasting long codes. Needs internet on both devices. Anyone with the room code can view this board (including hands), so share it only with your players.</p>';
+    html += '<p style="margin:0 0 10px; font-size:12px; color:var(--muted);">Works across different networks — no copy-pasting long codes. Needs internet on both devices (syncs over MQTT and HTTPS in parallel). Anyone with the room code can view this board (including hands), so share it only with your players.</p>';
 
     if (rtc.role === "viewer") {
       html += '<div class="sync-step">';
