@@ -474,6 +474,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   font-size: 40px; font-weight: 900; letter-spacing: 8px; text-align: center;
   padding: 10px 0 6px; color: var(--gold); user-select: text; -webkit-user-select: text;
 }
+.sync-diag { font: 10px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; text-align: left; background: rgba(0,0,0,.35); border: 1px solid var(--border, #334155); border-radius: 8px; padding: 8px; margin: 0 0 10px; max-height: 260px; overflow: auto; color: #cbd5e1; }
 .sync-room-input {
   width: 100%; background: #0a1520; color: #e2e8f0; text-align: center;
   border: 1px solid var(--border); border-radius: 10px; padding: 12px 8px;
@@ -951,8 +952,103 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     ntfyPending: null,     // host: latest queued ntfy publish (coalesced)
     ntfyBackoffUntil: 0,
     ntfyLastPresenceAt: 0,
-    lastStateHash: ""      // viewer: hash of last applied state (skip re-render)
+    lastStateHash: "",     // viewer: hash of last applied state (skip re-render)
+    transportLive: false,
+    lastSentAt: 0,
+    lastAppliedAt: 0,
+    ntfyPublishToken: 0,
+    ntfyRetryTimer: null,
+    brokerDiag: [],
+    diag: null
   };
+  function freshSyncDiag() {
+    return {
+      startedAt: Date.now(), mqttLib: "not loaded", heartbeats: 0, lastHeartbeatAt: 0,
+      stateSeqSent: 0, mqttPub: 0, mqttPubErr: 0, mqttMsg: 0,
+      sseMsgs: 0, sseErrors: 0, sseLastAt: 0, sseLastError: "",
+      pollCount: 0, pollLastAt: 0, pollLastStatus: "-", pollLastMsgs: 0,
+      pollLastSince: "-", pollLastError: "",
+      postStateCount: 0, postStateLastStatus: "-", postStateLastAt: 0,
+      postStateLastError: "", chunksSent: 0, lastParts: 0, lastEnc: "-",
+      lastPayloadBytes: 0, publishSkipped: 0,
+      chunksReceived: 0, chunksDuplicate: 0, reassembled: 0,
+      decodeOk: 0, decodeErrors: 0, applied: 0, hashSame: 0,
+      rejectedSeq: 0, rejectedRoom: 0, rejectedStale: 0, rejectedInvalid: 0,
+      presenceSent: 0, presenceSentOk: 0, presenceLastStatus: "-",
+      presenceLastError: "", presenceReceived: 0, presenceLastAt: 0,
+      lastError: ""
+    };
+  }
+  sync.diag = freshSyncDiag();
+  function diagErr(scope, err) {
+    var msg = scope + ": " + String((err && err.message) || err || "unknown");
+    sync.diag.lastError = msg + " @" + new Date().toLocaleTimeString();
+    diagTouch();
+    return msg;
+  }
+  function agoText(ts) {
+    if (!ts) return "never";
+    var sec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+    return sec < 2 ? "just now" : sec + "s ago";
+  }
+  function syncDiagText() {
+    var d = sync.diag || freshSyncDiag();
+    var lines = [];
+    lines.push("DIAGNOSTICS v7 role=" + rtc.role + " room=" + (sync.room || "-") +
+      " status=" + sync.status + " transportLive=" + !!sync.transportLive +
+      " received=" + !!sync.received + " viewers=" + activeViewerCount());
+    lines.push("topics mqttState=" + (sync.room ? syncStateTopic() : "-") +
+      " ntfyState=" + (sync.room ? ntfyStateTopic() : "-") +
+      " ntfyPresence=" + (sync.room ? ntfyPresenceTopic() : "-"));
+    lines.push("mqttLib=" + d.mqttLib + " mqttPub=" + d.mqttPub + " pubErr=" + d.mqttPubErr + " mqttMsg=" + d.mqttMsg);
+    if (!sync.brokerDiag.length) lines.push("mqtt brokers: not started");
+    for (var i = 0; i < sync.brokerDiag.length; i++) {
+      var b = sync.brokerDiag[i];
+      lines.push("mqtt[" + i + "] " + b.url + " state=" + b.state +
+        " sub=" + b.sub + " msg=" + b.msg + " last=" + agoText(b.lastAt) +
+        (b.lastError ? " err=" + b.lastError : ""));
+    }
+    var es = rtc.role === "host" ? sync.ntfyPresenceEs : sync.ntfyEs;
+    lines.push("ntfySSE open=" + !!sync.ntfySseOpen + " readyState=" +
+      (es ? es.readyState : "none") + " msgs=" + d.sseMsgs + " errors=" + d.sseErrors +
+      " last=" + agoText(d.sseLastAt) + (d.sseLastError ? " err=" + d.sseLastError : ""));
+    lines.push("ntfyPoll count=" + d.pollCount + " last=" + agoText(d.pollLastAt) +
+      " status=" + d.pollLastStatus + " msgs=" + d.pollLastMsgs +
+      " since=" + d.pollLastSince + " ok=" + !!sync.ntfyPollOk +
+      (d.pollLastError ? " err=" + d.pollLastError : ""));
+    lines.push("ntfyPOST(state) count=" + d.postStateCount + " last=" + agoText(d.postStateLastAt) +
+      " status=" + d.postStateLastStatus + " chunksSent=" + d.chunksSent +
+      " lastParts=" + d.lastParts + " enc=" + d.lastEnc + " payloadBytes=" + d.lastPayloadBytes +
+      " seqSent=" + d.stateSeqSent + " skipped=" + d.publishSkipped +
+      " backoffUntil=" + (sync.ntfyBackoffUntil > Date.now() ? Math.ceil((sync.ntfyBackoffUntil - Date.now()) / 1000) + "s" : "-") +
+      (d.postStateLastError ? " err=" + d.postStateLastError : ""));
+    lines.push("viewer chunksReceived=" + d.chunksReceived + " dup=" + d.chunksDuplicate +
+      " partialSets=" + Object.keys(sync.ntfyChunks).length +
+      " reassembled=" + d.reassembled + " decodeOk=" + d.decodeOk +
+      " decodeErr=" + d.decodeErrors + " applied=" + d.applied +
+      " hashSame=" + d.hashSame + " lastSeq=" + sync.lastSeq +
+      " lastApplied=" + agoText(sync.lastAppliedAt));
+    lines.push("rejected seq=" + d.rejectedSeq + " room=" + d.rejectedRoom +
+      " stale=" + d.rejectedStale + " invalid=" + d.rejectedInvalid);
+    lines.push("presence sent=" + d.presenceSent + " ok=" + d.presenceSentOk +
+      " status=" + d.presenceLastStatus + " received=" + d.presenceReceived +
+      " lastReceived=" + agoText(d.presenceLastAt) +
+      (d.presenceLastError ? " err=" + d.presenceLastError : ""));
+    lines.push("heartbeat count=" + d.heartbeats + " last=" + agoText(d.lastHeartbeatAt));
+    lines.push("lastError=" + (d.lastError || "-"));
+    return lines.join("\n");
+  }
+  var diagTouchTimer = null;
+  function diagTouch() {
+    if (diagTouchTimer) return;
+    diagTouchTimer = setTimeout(function () {
+      diagTouchTimer = null;
+      var el = $("syncDiag");
+      if (el) el.textContent = syncDiagText();
+      var st = $("syncStatusLine");
+      if (st) st.textContent = syncStatusText();
+    }, 250);
+  }
 
   function syncRandomId() {
     var out = "";
@@ -1065,36 +1161,52 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function refreshSyncStatus(gen, role) {
     if (gen !== sync.generation || !sync.room) return;
     sync.ntfyLive = !!(sync.ntfySseOpen || sync.ntfyPollOk || sync.ntfyPostOk);
-    if (sync.mqttLive || sync.ntfyLive) {
+    sync.transportLive = !!(sync.mqttLive || sync.ntfyLive);
+    if (sync.transportLive) {
       sync.status = "live";
-      if (role === "viewer") rtc.viewerConnected = true;
       if (!sync.announced) {
         sync.announced = true;
         showToast(role === "host"
-          ? ("Sharing live — room code " + sync.room)
-          : ("Joined room " + sync.room + " — waiting for host board…"));
+          ? ("Sharing room " + sync.room + " — waiting for viewers")
+          : ("Room " + sync.room + " transport connected — waiting for host board"));
       }
     } else if (sync.status === "live") {
       sync.status = "connecting";
-      if (role === "viewer") rtc.viewerConnected = false;
     }
+    if (role === "viewer") rtc.viewerConnected = !!(sync.received && sync.transportLive);
     updateSyncUI();
   }
   /* Shared by MQTT and ntfy: validate, dedupe by seq + state hash, apply. */
   function applySyncStateMessage(msg, gen) {
-    if (gen !== sync.generation) return;
-    if (!msg || msg.type !== "STATE_SYNC" || !msg.state) return;
-    if (msg.room && msg.room !== sync.room) return;
-    // Same update arrives once per broker/transport; apply each seq once.
-    if (msg.hostId === sync.lastHostId && typeof msg.seq === "number" && msg.seq <= sync.lastSeq) return;
+    if (gen !== sync.generation) { sync.diag.rejectedInvalid++; return; }
+    if (!msg || msg.type !== "STATE_SYNC" || !msg.state) { sync.diag.rejectedInvalid++; diagTouch(); return; }
+    if (msg.room && msg.room !== sync.room) { sync.diag.rejectedRoom++; diagTouch(); return; }
+    if (msg.hostId === sync.lastHostId && typeof msg.seq === "number" && msg.seq <= sync.lastSeq) {
+      sync.diag.rejectedSeq++; diagTouch(); return;
+    }
+    if (sync.received && typeof msg.sentAt === "number" && sync.lastSentAt &&
+        msg.sentAt < sync.lastSentAt - 2000) {
+      sync.diag.rejectedStale++; diagTouch(); return;
+    }
     var hash = syncHash(JSON.stringify(msg.state));
+    if (sync.received && hash === sync.lastStateHash) {
+      sync.lastHostId = msg.hostId || sync.lastHostId;
+      if (typeof msg.seq === "number") sync.lastSeq = msg.seq;
+      if (typeof msg.sentAt === "number") sync.lastSentAt = Math.max(sync.lastSentAt, msg.sentAt);
+      sync.diag.hashSame++;
+      rtc.viewerConnected = true;
+      updateSyncUI(); return;
+    }
+    var normalized = normalizeState(msg.state);
+    if (!normalized) { sync.diag.rejectedInvalid++; diagErr("apply", "normalizeState rejected host state"); return; }
     sync.lastHostId = msg.hostId || "";
     if (typeof msg.seq === "number") sync.lastSeq = msg.seq;
+    if (typeof msg.sentAt === "number") sync.lastSentAt = msg.sentAt;
+    sync.lastAppliedAt = Date.now();
+    sync.diag.applied++;
     sync.status = "live";
+    sync.transportLive = true;
     rtc.viewerConnected = true;
-    if (sync.received && hash === sync.lastStateHash) { updateSyncUI(); return; }
-    var normalized = normalizeState(msg.state);
-    if (!normalized) return;
     sync.lastStateHash = hash;
     state = normalized;
     var first = !sync.received;
@@ -1112,7 +1224,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var now = Date.now(), c = 0;
     for (var id in sync.viewers) {
       if (!Object.prototype.hasOwnProperty.call(sync.viewers, id)) continue;
-      if (now - sync.viewers[id] > 50000) { delete sync.viewers[id]; }
+      if (now - sync.viewers[id] > 90000) { delete sync.viewers[id]; }
       else c++;
     }
     return c;
@@ -1123,7 +1235,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
   function updateSyncUI() {
     renderSyncButton();
-    if (syncModalOpen()) renderSyncModal();
+    if (!syncModalOpen()) return;
+    var box = $("modalBox");
+    var marker = box ? box.querySelector("[data-sync-modal]") : null;
+    var key = rtc.role + ":" + sync.room;
+    if (marker && marker.getAttribute("data-sync-key") === key && $("syncDiag")) {
+      var st = $("syncStatusLine");
+      if (st) st.textContent = syncStatusText();
+      $("syncDiag").textContent = syncDiagText();
+      return;
+    }
+    renderSyncModal();
   }
   function copyTextToClipboard(text, doneMsg) {
     function fallback() {
@@ -1142,13 +1264,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function loadMqttLib() {
-    if (window.mqtt && window.mqtt.connect) return Promise.resolve(window.mqtt);
+    if (window.mqtt && window.mqtt.connect) { sync.diag.mqttLib = "loaded (cached)"; return Promise.resolve(window.mqtt); }
+    sync.diag.mqttLib = "loading";
     if (sync.libPromise) return sync.libPromise;
     sync.libPromise = new Promise(function (resolve, reject) {
       var i = 0;
       function tryNext() {
         if (window.mqtt && window.mqtt.connect) { resolve(window.mqtt); return; }
-        if (i >= SYNC_CDNS.length) { sync.libPromise = null; reject(new Error("MQTT library unreachable (offline?)")); return; }
+        if (i >= SYNC_CDNS.length) { sync.libPromise = null; sync.diag.mqttLib = "FAILED all CDNs"; diagErr("mqttLib", "all CDNs unreachable"); reject(new Error("MQTT library unreachable (offline?)")); return; }
         var script = document.createElement("script");
         var settled = false;
         var timer = setTimeout(function () { if (!settled) { settled = true; i++; tryNext(); } }, 10000);
@@ -1156,11 +1279,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         script.async = true;
         script.onload = function () {
           if (settled) return; settled = true; clearTimeout(timer);
-          if (window.mqtt && window.mqtt.connect) resolve(window.mqtt);
+          if (window.mqtt && window.mqtt.connect) { sync.diag.mqttLib = "loaded " + script.src; diagTouch(); resolve(window.mqtt); }
           else { i++; tryNext(); }
         };
         script.onerror = function () {
           if (settled) return; settled = true; clearTimeout(timer);
+          sync.diag.mqttLib = "CDN failed " + script.src; diagErr("mqttLib", script.src);
           i++; tryNext();
         };
         document.head.appendChild(script);
@@ -1173,6 +1297,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function publishSyncState(forceNtfy) {
     if (rtc.role !== "host" || !sync.room || !state) return;
     sync.seq++;
+    sync.diag.stateSeqSent = sync.seq;
     var payloadObj = {
       type: "STATE_SYNC", room: sync.room, hostId: sync.hostId,
       seq: sync.seq, sentAt: Date.now(), state: state
@@ -1181,11 +1306,19 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     for (var i = 0; i < sync.clients.length; i++) {
       var c = sync.clients[i];
       if (c.connected) {
-        try { c.publish(syncStateTopic(), payload, { qos: 1, retain: true }); } catch (e) {}
+        (function (idx, client) {
+          try {
+            client.publish(syncStateTopic(), payload, { qos: 1, retain: true }, function (err) {
+              if (err) { sync.diag.mqttPubErr++; if (sync.brokerDiag[idx]) sync.brokerDiag[idx].lastError = "pub " + err.message; diagErr("mqttPub", err); }
+              else sync.diag.mqttPub++;
+              diagTouch();
+            });
+          } catch (e) { sync.diag.mqttPubErr++; diagErr("mqttPub", e); }
+        })(i, c);
       }
     }
     publishNtfyState(payloadObj, payload, syncHash(JSON.stringify(state)),
-      sync.generation, !!forceNtfy);
+      sync.generation, forceNtfy);
   }
   function broadcastStateToPeers() { publishSyncState(false); }
 
@@ -1205,15 +1338,35 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       throw err;
     });
   }
-  function ntfyPost(topic, body) {
-    // text/plain keeps this a CORS-simple request (no preflight).
+  function ntfyPost(topic, body, kind) {
     return ntfyFetch(NTFY_BASE + "/" + topic, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=UTF-8" },
       body: body
     }).then(function (res) {
+      if (kind === "state") {
+        sync.diag.postStateLastStatus = res.status;
+        sync.diag.postStateLastAt = Date.now();
+        if (res.ok) sync.diag.postStateLastError = "";
+      } else if (kind === "presence") {
+        sync.diag.presenceLastStatus = res.status;
+        if (res.ok) { sync.diag.presenceSentOk++; sync.diag.presenceLastError = ""; }
+      }
+      diagTouch();
       if (!res.ok) throw new Error("ntfy HTTP " + res.status);
       return res;
+    }, function (err) {
+      var msg = String((err && err.message) || err);
+      if (kind === "state") {
+        sync.diag.postStateLastStatus = "fetch-error";
+        sync.diag.postStateLastAt = Date.now();
+        sync.diag.postStateLastError = msg;
+      } else if (kind === "presence") {
+        sync.diag.presenceLastStatus = "fetch-error";
+        sync.diag.presenceLastError = msg;
+      }
+      diagErr("ntfyPOST " + (kind || topic), err);
+      throw err;
     });
   }
 
@@ -1223,19 +1376,45 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function publishNtfyState(payloadObj, payload, hash, gen, force) {
     if (typeof fetch === "undefined" || !sync.room) return;
     var now = Date.now();
-    if (!force && hash === sync.ntfyLastHash && now - sync.ntfyLastPublishAt < 9000) return;
-    if (now < sync.ntfyBackoffUntil) return;
+    var initial = force === true || force === "initial";
+    var heartbeat = force === "heartbeat";
+    if (!initial && hash === sync.ntfyLastHash &&
+        now - sync.ntfyLastPublishAt < (heartbeat ? 55000 : 9000)) {
+      sync.diag.publishSkipped++; diagTouch(); return;
+    }
     sync.ntfyPending = {
       payload: payload, hash: hash, seq: payloadObj.seq,
-      room: sync.room, hostId: sync.hostId, gen: gen, force: force
+      room: sync.room, hostId: sync.hostId, gen: gen,
+      force: initial, bypassBackoff: initial
     };
+    if (now < sync.ntfyBackoffUntil && !initial) {
+      sync.diag.publishSkipped++;
+      if (!sync.ntfyRetryTimer) {
+        sync.ntfyRetryTimer = setTimeout(function () {
+          sync.ntfyRetryTimer = null;
+          if (!sync.ntfyPublishBusy) processNtfyPublishQueue();
+        }, Math.max(250, sync.ntfyBackoffUntil - now + 250));
+      }
+      diagTouch(); return;
+    }
     if (!sync.ntfyPublishBusy) processNtfyPublishQueue();
   }
   function processNtfyPublishQueue() {
     var job = sync.ntfyPending;
     sync.ntfyPending = null;
     if (!job) { sync.ntfyPublishBusy = false; return; }
+    if (Date.now() < sync.ntfyBackoffUntil && !job.bypassBackoff) {
+      sync.ntfyPending = job; sync.ntfyPublishBusy = false;
+      if (!sync.ntfyRetryTimer) {
+        sync.ntfyRetryTimer = setTimeout(function () {
+          sync.ntfyRetryTimer = null;
+          if (!sync.ntfyPublishBusy) processNtfyPublishQueue();
+        }, Math.max(250, sync.ntfyBackoffUntil - Date.now() + 250));
+      }
+      return;
+    }
     sync.ntfyPublishBusy = true;
+    var token = ++sync.ntfyPublishToken;
     if (job.gen !== sync.generation || job.room !== sync.room) {
       processNtfyPublishQueue();
       return;
@@ -1251,6 +1430,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         chunks.push(packed.data.slice(i, i + NTFY_CHUNK_CHARS));
       }
       if (!chunks.length) chunks.push("");
+      sync.diag.lastParts = chunks.length;
+      sync.diag.lastEnc = packed.enc;
+      sync.diag.lastPayloadBytes = job.payload.length;
       var chain = Promise.resolve();
       chunks.forEach(function (chunk, idx) {
         chain = chain.then(function () {
@@ -1258,13 +1440,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
           return ntfyPost("catan-sync-" + job.room, JSON.stringify({
             v: 1, k: "state", room: job.room, hostId: job.hostId,
             seq: job.seq, part: idx, parts: chunks.length,
-            enc: packed.enc, data: chunk
-          }));
+            enc: packed.enc, ts: Date.now(), data: chunk
+          }), "state").then(function (res) { sync.diag.chunksSent++; diagTouch(); return res; });
         });
       });
       return chain;
     }).then(function () {
       if (job.gen !== sync.generation) return;
+      sync.diag.postStateCount++;
       sync.ntfyLastHash = job.hash;
       sync.ntfyLastPublishAt = Date.now();
       sync.ntfyPostOk = true;
@@ -1274,28 +1457,37 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if (job.gen !== sync.generation) return;
       // Rate-limited or offline: back off, heartbeat retries; MQTT may carry.
       var msg = String(err && err.message || err);
+      sync.diag.postStateLastError = msg;
+      diagErr("ntfyPublish", err);
       sync.ntfyBackoffUntil = Date.now() + (msg.indexOf("429") >= 0 ? 60000 : 15000);
       sync.ntfyPostOk = false;
       refreshSyncStatus(job.gen, "host");
     }).then(function () {
-      processNtfyPublishQueue();
+      if (token === sync.ntfyPublishToken) {
+        sync.ntfyPublishBusy = false;
+        processNtfyPublishQueue();
+      }
     });
   }
 
   function publishNtfyPresence(gen, leave) {
     if (typeof fetch === "undefined" || !sync.room) return;
     var now = Date.now();
-    if (!leave && now - sync.ntfyLastPresenceAt < 9000) return;
+    if (!leave && now - sync.ntfyLastPresenceAt < 25000) return;
     sync.ntfyLastPresenceAt = now;
+    sync.diag.presenceSent++;
     ntfyPost(ntfyPresenceTopic(), JSON.stringify({
       v: 1, k: leave ? "leave" : "presence", room: sync.room,
       clientId: sync.clientId, ts: now
-    })).then(function () {
+    }), "presence").then(function () {
       if (gen !== sync.generation) return;
       sync.ntfyPostOk = true;
       sync.ntfyLastOkAt = Date.now();
       refreshSyncStatus(gen, "viewer");
-    }).catch(function () { /* MQTT presence / next heartbeat may carry */ });
+    }).catch(function (err) {
+      sync.diag.presenceLastError = String((err && err.message) || err);
+      diagErr("presence", err);
+    });
   }
 
   function publishSyncPresence() {
@@ -1303,7 +1495,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     for (var i = 0; i < sync.clients.length; i++) {
       var c = sync.clients[i];
       if (c.connected) {
-        try { c.publish(syncPresenceTopic(sync.clientId), "1", { qos: 0, retain: true }); } catch (e) {}
+        try { c.publish(syncPresenceTopic(sync.clientId), "1", { qos: 0, retain: true }); sync.diag.presenceSent++; }
+        catch (e) { diagErr("mqttPresence", e); }
       }
     }
     publishNtfyPresence(sync.generation, false);
@@ -1312,20 +1505,23 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   /* Viewer: reassemble chunked state envelopes. Returns the completed
      {seq, hostId, enc, data} or null while parts are still missing. */
   function feedNtfyStateEnvelope(env) {
-    if (!env || env.v !== 1 || env.k !== "state" || env.room !== sync.room) return null;
-    if (typeof env.data !== "string" || typeof env.seq !== "number") return null;
+    if (!env || env.v !== 1 || env.k !== "state") return null;
+    if (env.room !== sync.room) { sync.diag.rejectedRoom++; diagTouch(); return null; }
+    if (typeof env.data !== "string" || typeof env.seq !== "number") { sync.diag.rejectedInvalid++; return null; }
     var parts = Math.floor(env.parts), part = Math.floor(env.part);
-    if (!(parts >= 1 && parts <= 64 && part >= 0 && part < parts)) return null;
-    if (env.hostId === sync.lastHostId && env.seq <= sync.lastSeq) return null;
+    if (!(parts >= 1 && parts <= 64 && part >= 0 && part < parts)) { sync.diag.rejectedInvalid++; return null; }
+    if (env.hostId === sync.lastHostId && env.seq <= sync.lastSeq) { sync.diag.rejectedSeq++; diagTouch(); return null; }
+    sync.diag.chunksReceived++;
     var key = String(env.hostId || "") + ":" + env.seq;
     var entry = sync.ntfyChunks[key];
-    if (!entry || entry.total !== parts) {
+    if (!entry || entry.total !== parts || entry.enc !== env.enc) {
       entry = sync.ntfyChunks[key] = {
-        total: parts, got: 0, enc: env.enc, ts: Date.now(),
+        total: parts, got: 0, enc: env.enc, ts: Date.now(), envTs: env.ts || 0,
         seq: env.seq, hostId: env.hostId || "", pieces: new Array(parts)
       };
     }
     if (entry.pieces[part] === undefined) { entry.pieces[part] = env.data; entry.got++; }
+    else { entry.pieces[part] = env.data; sync.diag.chunksDuplicate++; }
     entry.ts = Date.now();
     // Prune stale / superseded partial assemblies.
     var keys = Object.keys(sync.ntfyChunks);
@@ -1335,20 +1531,29 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         delete sync.ntfyChunks[keys[i]];
       }
     }
-    if (entry.got < entry.total) return null;
+    if (entry.got < entry.total) { diagTouch(); return null; }
     delete sync.ntfyChunks[key];
-    return { seq: entry.seq, hostId: entry.hostId, enc: entry.enc, data: entry.pieces.join("") };
+    sync.diag.reassembled++;
+    diagTouch();
+    return { seq: entry.seq, hostId: entry.hostId, enc: entry.enc, ts: entry.envTs, data: entry.pieces.join("") };
   }
   function decodeAndApplyNtfyState(done, gen) {
     if (!done) return;
     decompressText(done.enc, done.data).then(function (text) {
       var msg;
-      try { msg = JSON.parse(text); } catch (e) { return; }
+      try { msg = JSON.parse(text); } catch (e) {
+        sync.diag.decodeErrors++; diagErr("decodeJSON seq=" + done.seq, e); return;
+      }
+      sync.diag.decodeOk++;
       applySyncStateMessage(msg, gen);
-    }).catch(function () { /* corrupt/unsupported chunk set; next heartbeat resends */ });
+    }).catch(function (err) {
+      sync.diag.decodeErrors++;
+      diagErr("decode " + done.enc + " seq=" + done.seq, err);
+    });
   }
   function handleNtfyStateEnvelope(env, gen) {
-    if (!env || env.room !== sync.room) return;
+    if (!env) return;
+    if (env.room !== sync.room) { sync.diag.rejectedRoom++; diagTouch(); return; }
     if (env.k === "stop") {
       if (typeof env.seq === "number" && env.hostId === sync.lastHostId && env.seq < sync.lastSeq) return;
       rtc.viewerConnected = false;
@@ -1361,7 +1566,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     decodeAndApplyNtfyState(feedNtfyStateEnvelope(env), gen);
   }
   function handleNtfyPresenceEnvelope(env, gen) {
-    if (gen !== sync.generation || !env || env.room !== sync.room || !env.clientId) return;
+    if (gen !== sync.generation || !env || !env.clientId) return;
+    if (env.room !== sync.room) { sync.diag.rejectedRoom++; diagTouch(); return; }
+    sync.diag.presenceReceived++;
+    sync.diag.presenceLastAt = Date.now();
     var before = activeViewerCount();
     if (env.k === "presence") sync.viewers[env.clientId] = Date.now();
     else if (env.k === "leave") delete sync.viewers[env.clientId];
@@ -1378,13 +1586,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
     if (outer.id) {
       if (sync.ntfySeenIds[outer.id]) return;
-      if (Object.keys(sync.ntfySeenIds).length > 800) sync.ntfySeenIds = {};
+      if (Object.keys(sync.ntfySeenIds).length > 4000) sync.ntfySeenIds = {};
       sync.ntfySeenIds[outer.id] = 1;
     }
     sync.ntfyLastMsgAt = Date.now();
     sync.ntfyLastOkAt = Date.now();
     var env;
-    try { env = JSON.parse(outer.message); } catch (e) { return; }
+    try { env = JSON.parse(outer.message); } catch (e) { sync.diag.rejectedInvalid++; diagErr("ntfyEnvelopeJSON", e); return; }
     if (role === "host") { handleNtfyPresenceEnvelope(env, gen); return; }
     if (collect) {
       // Poll batch (may hold many cached heartbeats): assemble all, but the
@@ -1406,12 +1614,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.ntfyPollGen = gen;
     sync.ntfyPollBusy = true;
     var topic = role === "host" ? ntfyPresenceTopic() : ntfyStateTopic();
-    var since = initial
-      ? "5m"
-      : String(Math.max(0, Math.floor((sync.ntfyLastPollAt || (Date.now() - 15000)) / 1000) - 2));
+    var since = role === "host" ? "2m" : (!sync.received ? "10m" : "2m");
     sync.ntfyLastPollAt = Date.now();
+    sync.diag.pollCount++;
+    sync.diag.pollLastAt = Date.now();
+    sync.diag.pollLastSince = since;
     ntfyFetch(NTFY_BASE + "/" + topic + "/json?poll=1&since=" + encodeURIComponent(since), {})
       .then(function (res) {
+        sync.diag.pollLastStatus = res.status;
         if (!res.ok) throw new Error("ntfy HTTP " + res.status);
         return res.text();
       })
@@ -1422,6 +1632,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         refreshSyncStatus(gen, role);
         var collect = role === "viewer" ? [] : null;
         var lines = String(text || "").split("\n");
+        var msgCount = 0;
+        for (var li = 0; li < lines.length; li++) if (lines[li]) msgCount++;
+        sync.diag.pollLastMsgs = msgCount;
+        sync.diag.pollLastError = "";
         for (var i = 0; i < lines.length; i++) {
           if (!lines[i]) continue;
           var outer;
@@ -1429,13 +1643,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
           handleNtfyRawMessage(outer, gen, role, collect);
         }
         if (collect && collect.length) {
-          collect.sort(function (a, b) { return a.seq - b.seq; });
+          collect.sort(function (a, b) { return ((a.ts || 0) - (b.ts || 0)) || (a.seq - b.seq); });
           decodeAndApplyNtfyState(collect[collect.length - 1], gen);
         }
       })
-      .catch(function () {
+      .catch(function (err) {
         if (gen !== sync.generation) return;
         sync.ntfyPollOk = false;
+        sync.diag.pollLastError = String((err && err.message) || err);
+        diagErr("ntfyPoll", err);
         refreshSyncStatus(gen, role);
       })
       .then(function () {
@@ -1446,9 +1662,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function openNtfyEventSource(gen, role) {
     if (typeof EventSource === "undefined") return;
     var topic = role === "host" ? ntfyPresenceTopic() : ntfyStateTopic();
-    var url = NTFY_BASE + "/" + topic + "/sse" + (role === "host" ? "?since=2m" : "");
+    var url = NTFY_BASE + "/" + topic + "/sse?since=" + (role === "host" ? "2m" : "10m");
     var es;
-    try { es = new EventSource(url); } catch (e) { return; }
+    try { es = new EventSource(url); } catch (e) { sync.diag.sseLastError = String(e.message || e); diagErr("ntfySSE", e); return; }
     if (role === "host") sync.ntfyPresenceEs = es; else sync.ntfyEs = es;
     es.onopen = function () {
       if (gen !== sync.generation) { try { es.close(); } catch (e) {} return; }
@@ -1458,11 +1674,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     };
     es.onmessage = function (ev) {
       if (gen !== sync.generation) return;
+      sync.diag.sseMsgs++;
+      sync.diag.sseLastAt = Date.now();
       sync.ntfySseOpen = true;
       sync.ntfyLastOkAt = Date.now();
       refreshSyncStatus(gen, role);
       var outer;
-      try { outer = JSON.parse(ev.data); } catch (e) { return; }
+      try { outer = JSON.parse(ev.data); } catch (e) { diagErr("ntfySSEJSON", e); return; }
       handleNtfyRawMessage(outer, gen, role, null);
     };
     if (es.addEventListener) {
@@ -1477,6 +1695,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
     es.onerror = function () {
       if (gen !== sync.generation) return;
+      sync.diag.sseErrors++;
+      sync.diag.sseLastError = "EventSource error readyState=" + es.readyState;
+      diagTouch();
       // EventSource auto-reconnects; polling carries meanwhile. If it gave
       // up entirely (readyState CLOSED), the poll timer reopens it.
       sync.ntfySseOpen = false;
@@ -1496,6 +1717,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.ntfyPostOk = false;
     sync.ntfyLive = false;
     sync.ntfyPending = null;
+    sync.ntfyPublishBusy = false;
+    sync.ntfyPublishToken++;
+    if (sync.ntfyRetryTimer) { clearTimeout(sync.ntfyRetryTimer); sync.ntfyRetryTimer = null; }
     sync.ntfyChunks = {};
     sync.ntfySeenIds = {};
   }
@@ -1546,6 +1770,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.announced = false;
     sync.startedAt = Date.now();
     sync.mqttLive = false;
+    sync.transportLive = false;
+    sync.lastSentAt = 0;
+    sync.lastAppliedAt = 0;
+    sync.diag = freshSyncDiag();
+    sync.brokerDiag = SYNC_BROKERS.map(function (url) {
+      return { url: url, state: "waiting-lib", sub: "-", msg: 0, lastAt: 0, lastError: "" };
+    });
     sync.lastStateHash = "";
     sync.ntfyLastHash = "";
     sync.ntfyLastPublishAt = 0;
@@ -1558,13 +1789,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
        library: a blocked CDN/WSS must not leave sync stuck Connecting. */
     sync.heartbeat = setInterval(function () {
       if (gen !== sync.generation) return;
+      sync.diag.heartbeats++;
+      sync.diag.lastHeartbeatAt = Date.now();
       if (role === "host") {
-        var before = activeViewerCount();
-        publishSyncState(true); // MQTT retained + forced ntfy heartbeat repost
-        if (activeViewerCount() !== before) updateSyncUI();
+        publishSyncState("heartbeat");
       } else {
         publishSyncPresence();
       }
+      updateSyncUI();
       if (!sync.mqttLive && !sync.ntfyLive &&
           Date.now() - sync.startedAt > 30000 && sync.status !== "error") {
         sync.status = "error"; // both transports down; retries continue
@@ -1572,7 +1804,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
     }, 10000);
     startNtfy(gen, role);
-    if (role === "host") publishSyncState(true);
+    if (role === "host") publishSyncState("initial");
 
     loadMqttLib().then(function (mqttLib) {
       if (gen !== sync.generation) return;
@@ -1590,43 +1822,69 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
               ? { topic: syncPresenceTopic(sync.clientId), payload: "", qos: 0, retain: true }
               : { topic: syncStateTopic(), payload: "", qos: 1, retain: true }
           });
-        } catch (e) { return; }
+        } catch (e) {
+          if (sync.brokerDiag[brokerIdx]) {
+            sync.brokerDiag[brokerIdx].state = "connect-threw";
+            sync.brokerDiag[brokerIdx].lastError = String(e.message || e);
+          }
+          diagErr("mqttConnect " + url, e);
+          return;
+        }
         sync.clients.push(client);
+        if (sync.brokerDiag[brokerIdx]) sync.brokerDiag[brokerIdx].state = "connecting";
 
         client.on("connect", function () {
           if (gen !== sync.generation) { try { client.end(true); } catch (e) {} return; }
           sync.mqttLive = true;
-          if (role === "host") {
-            try { client.subscribe("catan-sync-" + sync.room + "/presence/+", { qos: 0 }); } catch (e) {}
-            publishSyncState(false);
-          } else {
-            try { client.subscribe(syncStateTopic(), { qos: 1 }); } catch (e) {}
-            publishSyncPresence();
-          }
+          var bd = sync.brokerDiag[brokerIdx];
+          if (bd) { bd.state = "connected"; bd.lastAt = Date.now(); bd.lastError = ""; }
+          var subTopic = role === "host"
+            ? "catan-sync-" + sync.room + "/presence/+" : syncStateTopic();
+          try {
+            client.subscribe(subTopic, { qos: role === "host" ? 0 : 1 }, function (err) {
+              if (bd) bd.sub = err ? ("ERR " + err.message) : "ok";
+              if (err) diagErr("mqttSubscribe " + url, err);
+              diagTouch();
+            });
+          } catch (e) { if (bd) bd.sub = "ERR " + e.message; diagErr("mqttSubscribe", e); }
+          if (role === "host") publishSyncState(false);
+          else publishSyncPresence();
           refreshSyncStatus(gen, role);
+        });
+        client.on("reconnect", function () {
+          var bd = sync.brokerDiag[brokerIdx];
+          if (bd && gen === sync.generation) { bd.state = "reconnecting"; diagTouch(); }
         });
 
         client.on("message", function (topic, message) {
           if (gen !== sync.generation) return;
+          sync.diag.mqttMsg++;
+          var bd2 = sync.brokerDiag[brokerIdx];
+          if (bd2) { bd2.msg++; bd2.lastAt = Date.now(); }
           var text = "";
           try { text = message.toString(); } catch (e) { return; }
           if (role === "host") {
             var parts = topic.split("/");
             var vid = parts[parts.length - 1];
             var before = activeViewerCount();
-            if (text) sync.viewers[vid] = Date.now();
-            else delete sync.viewers[vid];
-            if (activeViewerCount() !== before) updateSyncUI();
+            if (text) {
+              sync.viewers[vid] = Date.now();
+              sync.diag.presenceReceived++;
+              sync.diag.presenceLastAt = Date.now();
+            } else delete sync.viewers[vid];
+            updateSyncUI();
             return;
           }
           if (!text) return; // retained state cleared (host stopped)
           var msg;
-          try { msg = JSON.parse(text); } catch (e) { return; }
+          try { msg = JSON.parse(text); } catch (e) { sync.diag.rejectedInvalid++; diagErr("mqttJSON", e); return; }
           applySyncStateMessage(msg, gen);
         });
 
         function onDown() {
           if (gen !== sync.generation) return;
+          var bd3 = sync.brokerDiag[brokerIdx];
+          if (bd3) { bd3.state = client.connected ? "connected" : "down"; bd3.lastAt = Date.now(); }
           sync.mqttLive = syncConnectedCount() > 0;
           var wasLive = sync.status === "live";
           refreshSyncStatus(gen, role); // stays Live if ntfy is carrying
@@ -1634,12 +1892,21 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         }
         client.on("close", onDown);
         client.on("offline", onDown);
-        client.on("error", function () { /* other brokers / auto-reconnect carry on */ });
+        client.on("error", function (err) {
+          var bd4 = sync.brokerDiag[brokerIdx];
+          if (bd4 && gen === sync.generation) {
+            bd4.state = "error";
+            bd4.lastError = String((err && err.message) || err);
+            bd4.lastAt = Date.now();
+          }
+          diagErr("mqtt " + url, err);
+        });
       });
 
-    }).catch(function () {
+    }).catch(function (err) {
       if (gen !== sync.generation) return;
-      // MQTT library unreachable: ntfy HTTPS fallback keeps sync working.
+      diagErr("mqttLib", err);
+      for (var bi = 0; bi < sync.brokerDiag.length; bi++) sync.brokerDiag[bi].state = "no-lib";
       sync.mqttLive = false;
       refreshSyncStatus(gen, role);
     });
@@ -1727,19 +1994,30 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     else if (saved.role === "host" && state) startSync("host", normalizeRoomCode(saved.room));
   }
 
+  function transportSummary() {
+    var parts = [];
+    parts.push("MQTT " + syncConnectedCount() + "/" + SYNC_BROKERS.length);
+    parts.push("ntfy SSE " + (sync.ntfySseOpen ? "open" : "closed"));
+    parts.push("poll " + sync.diag.pollLastStatus + "/" + sync.diag.pollLastMsgs + "msg");
+    if (rtc.role === "host") parts.push("POST " + sync.diag.postStateLastStatus);
+    return parts.join(", ");
+  }
   function syncStatusText() {
-    if (sync.status === "error") return "⚠ Sync unavailable — check internet; retrying automatically.";
-    if (sync.status === "connecting") return "Connecting… (needs internet)";
-    if (sync.status === "live") {
-      if (rtc.role === "viewer") {
-        return sync.received
-          ? "● Live — mirroring the host board."
-          : "● Connected — waiting for the host board. Check the code and that the host is sharing.";
+    if (!sync.room) return "";
+    if (rtc.role === "viewer") {
+      if (sync.received) {
+        return sync.transportLive
+          ? "● Live — mirroring host board (last state " + agoText(sync.lastAppliedAt) + ")."
+          : "⚠ Reconnecting — showing last host board (" + agoText(sync.lastAppliedAt) + ").";
       }
-      var n = activeViewerCount();
-      return "● Live — " + n + " viewer" + (n === 1 ? "" : "s") + " connected.";
+      return "⏳ Waiting for host board — NO state received yet. Transport: " +
+        transportSummary() + ". Check room code matches host exactly and host is sharing.";
     }
-    return "";
+    var n = activeViewerCount();
+    if (n > 0) return "● Live — " + n + " viewer" + (n === 1 ? "" : "s") +
+      " connected. Transport: " + transportSummary() + ".";
+    return "📡 Sharing room " + sync.room + " — 0 viewers seen yet (not live with anyone). " +
+      "Board seq " + sync.diag.stateSeqSent + " published. Transport: " + transportSummary() + ".";
   }
 
   function renderSyncButton() {
@@ -1747,10 +2025,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!btn) return;
     if (rtc.role === "viewer") {
       btn.className = "sync-btn viewer";
-      btn.textContent = rtc.viewerConnected ? "👁 Live" : "👁 Offline";
+      btn.textContent = sync.received ? (rtc.viewerConnected ? "👁 Live" : "👁 Reconnecting") : "👁 Waiting";
     } else if (sync.room) {
       var n = activeViewerCount();
-      btn.className = "sync-btn" + (sync.status === "live" ? " live" : "");
+      btn.className = "sync-btn" + (activeViewerCount() > 0 ? " live" : "");
       btn.textContent = "📡 " + sync.room + (n > 0 ? (" · " + n + "👁") : "");
     } else {
       btn.className = "sync-btn";
@@ -1761,13 +2039,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function renderSyncModal() {
     var existing = $("viewerRoomInput");
     if (existing) sync.draftCode = existing.value;
-    var html = '<div data-sync-modal="1"><h3 class="modal-title">📡 Live Sync (Room Code)</h3>';
+    var html = '<div data-sync-modal="1" data-sync-key="' + esc(rtc.role + ":" + sync.room) + '"><h3 class="modal-title">📡 Live Sync (Room Code)</h3>';
     html += '<p style="margin:0 0 10px; font-size:12px; color:var(--muted);">Works across different networks — no copy-pasting long codes. Needs internet on both devices (syncs over MQTT and HTTPS in parallel). Anyone with the room code can view this board (including hands), so share it only with your players.</p>';
 
     if (rtc.role === "viewer") {
       html += '<div class="sync-step">';
       html += '<div class="sync-step-title">VIEWER: Room ' + esc(sync.room) + '</div>';
-      html += '<div style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
+      html += '<div id="syncStatusLine" style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
       html += '<button type="button" id="exitViewerBtn" class="btn-danger" style="width:100%;">Disconnect Viewer</button>';
       html += '</div>';
     } else {
@@ -1777,7 +2055,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         if (sync.room) {
           html += '<div style="font-size:11px; color:var(--muted);">Tell your players this room code:</div>';
           html += '<div class="sync-room-code">' + esc(sync.room) + '</div>';
-          html += '<div style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
+          html += '<div id="syncStatusLine" style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
           html += '<button type="button" id="copyRoomBtn" class="btn-ghost" style="width:100%; margin-bottom:8px;">Copy Room Code</button>';
           html += '<button type="button" id="hostStopBtn" class="btn-danger" style="width:100%;">Stop Sharing</button>';
         } else {
@@ -1795,6 +2073,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       html += '</div>';
     }
 
+    if (sync.room || sync.diag.heartbeats || sync.diag.pollCount || sync.diag.postStateCount) {
+      html += '<div class="sync-step"><div class="sync-step-title">Diagnostics (screenshot this if sync fails)</div>';
+      html += '<pre id="syncDiag" class="sync-diag">' + esc(syncDiagText()) + '</pre></div>';
+    }
     html += '<button type="button" id="closeModalBtn" class="btn-ghost" style="width:100%;">Close</button></div>';
     openModal(html);
   }
@@ -2723,7 +3005,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function renderBanners() {
     var html = "";
     if (rtc.role === "viewer") {
-      html += '<div class="ctx-banner viewer-bar"><span>👁 Live Viewer Mode — Mirroring Host Board</span><span>' + (rtc.viewerConnected ? "Connected" : "Reconnecting…") + '</span></div>';
+      html += '<div class="ctx-banner viewer-bar"><span>' + (sync.received ? "👁 Live Viewer — Mirroring Host Board" : "👁 Viewer — Waiting for host board (board below is NOT the host's yet)") + '</span><span>' + (sync.received ? (rtc.viewerConnected ? "Connected" : "Reconnecting…") : "Waiting…") + '</span></div>';
     }
     if (state.phase === "MOVE_ROBBER") {
       html += '<div class="ctx-banner robber"><span>🚨 MOVE ROBBER — Tap any highlighted hex to block it</span></div>';
