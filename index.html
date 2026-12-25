@@ -275,11 +275,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   animation: dashSpin 1.1s linear infinite;
 }
 @keyframes dashSpin { to { stroke-dashoffset: -22; } }
-.blocked-border {
-  stroke: #ef4444; stroke-width: 4.5; fill: none;
-  animation: blockedPulse 1.3s ease-in-out infinite;
-}
-@keyframes blockedPulse { 0%,100% { stroke-opacity: 0.95; stroke-width: 4.5; } 50% { stroke-opacity: 0.45; stroke-width: 6.5; } }
 #robberToken {
   transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
@@ -292,8 +287,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   45% { transform: scale(1.38) translateY(-14px); }
   100% { transform: scale(1) translateY(0); }
 }
-.robber-aura { animation: auraPulse 2.4s ease-in-out infinite; }
-@keyframes auraPulse { 0%,100% { opacity: 0.55; } 50% { opacity: 1; } }
 /* Idle float: figure bobs, ground shadow shrinks/fades in counter-phase */
 .robber-bob { animation: robberBob 2.4s ease-in-out infinite; }
 @keyframes robberBob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2.6px); } }
@@ -306,8 +299,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   50% { transform: scale(0.86); opacity: 0.72; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .robber-bob, .robber-shadow, .robber-aura,
-  #robberToken.hopping .robber-inner, .blocked-border { animation: none; }
+  .robber-bob, .robber-shadow,
+  #robberToken.hopping .robber-inner { animation: none; }
   #robberToken { transition: none; }
 }
 .shockwave {
@@ -321,10 +314,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .token-glow-gold {
   stroke: #fbbf24 !important; stroke-width: 4.5 !important;
   filter: drop-shadow(0 0 8px #f59e0b);
-}
-.token-glow-red {
-  stroke: #ef4444 !important; stroke-width: 4.5 !important;
-  filter: drop-shadow(0 0 8px #ef4444);
 }
 .edge-hit { cursor: pointer; pointer-events: stroke; }
 .vertex-hit { pointer-events: all; }
@@ -950,7 +939,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v47"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v48"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -6812,13 +6801,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
       hexLayer += '<g class="' + (isRobberTarget ? "hex-target" : "") + '" data-hex="' + i + '">';
       hexLayer += '<g clip-path="url(#hc-' + i + ')">' + terrainArt(h) + '</g>';
-      if (isRobber) {
-        // No tint/wash on the blocked tile — number untouched, no
-        // strikethrough; only the pulsing border marks it here.
-        hexLayer += '<polygon points="' + pts + '" class="blocked-border"/>';
-      } else {
-        hexLayer += '<polygon points="' + pts + '" fill="none" stroke="' + (TERRAIN_STYLE[h.terrain] || {}).outline + '" stroke-width="3.2" class="hex-outline"/>';
-      }
+      // Robber tile looks like every other tile: normal outline,
+      // no blocked border/tint/strikethrough. Chibi only.
+      hexLayer += '<polygon points="' + pts + '" fill="none" stroke="' + (TERRAIN_STYLE[h.terrain] || {}).outline + '" stroke-width="3.2" class="hex-outline"/>';
       var innerPts = hexCorners(h.x, h.y, HEX_R - 4).map(function (c) { return c.x.toFixed(1) + "," + c.y.toFixed(1); }).join(" ");
       hexLayer += '<polygon points="' + innerPts + '" fill="none" stroke="url(#mos-' + h.terrain + ')" stroke-width="6.5" stroke-linejoin="round"/>';
       var innerPts2 = hexCorners(h.x, h.y, HEX_R - 8).map(function (c) { return c.x.toFixed(1) + "," + c.y.toFixed(1); }).join(" ");
@@ -6830,17 +6815,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var tx = h.x - 27, ty = h.y - 28;
       if (h.number !== null) {
         var isHot = (h.number === 6 || h.number === 8);
-        var glowCls = (ui.glowNumber === h.number) ? (isRobber ? "token-glow-red" : "token-glow-gold") : "";
+        var glowCls = (ui.glowNumber === h.number) ? "token-glow-gold" : "";
         var pips = 6 - Math.abs(7 - h.number), pipDots = "";
         for (var pd = 0; pd < pips; pd++) {
           pipDots += '<circle cx="' + (tx + (pd - (pips - 1) / 2) * 4.4) + '" cy="' + (ty + 10) + '" r="1.4" fill="' + (isHot ? "#a83226" : "#5d4c2e") + '"/>';
         }
-        if (isRobber) {
-          // Blocked number stays fully visible: bright double ring
-          // around token, drawn in tokenLayer above robber.
-          tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="19.2" fill="none" stroke="rgba(255,255,255,0.95)" stroke-width="3.4"/>';
-          tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="19.2" fill="none" stroke="#c62f24" stroke-width="1.8" stroke-dasharray="5 3.4"/>';
-        }
+        // Normal number token, tokenLayer above robber.
         tokenLayer += '<circle cx="' + tx + '" cy="' + (ty + 2.4) + '" r="16.5" fill="rgba(24,26,20,0.45)"/>';
         tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="16.5" fill="url(#tokenGrad)" stroke="#2e2a20" stroke-width="2" class="' + glowCls + '"/>';
         tokenLayer += '<circle cx="' + tx + '" cy="' + ty + '" r="13.4" fill="none" stroke="rgba(122,92,42,0.65)" stroke-width="1"/>';
@@ -6932,7 +6912,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     // Robber: chibi Sukuna-style figure (per user reference icon) —
     // big head, spiky pink hair, facial markings, grumpy face, BOTH
     // arms raised hands-up, kimono wrap + sash, 3D clay shading,
-    // strong ground + drop shadow, BLOCKED ribbon.
+    // strong ground + drop shadow.
     // CRITICAL RULE: never mask the number on the tile. Two defences:
     // (1) figure is offset right (rx = hex.x + 9) and sized so every
     //     part clears the number token (centre hex.x-27, hex.y-28,
@@ -6940,8 +6920,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     //     centre, left hand centre (-7.5,-13) is 24.6 away (r4.3),
     //     left fingertip clears token even at bob peak,
     //     head/body left edges x>=-6.5; accent badge (hex.x+35,
-    //     hex.y-33, r12.5) clears right hair/hand; BLOCKED ribbon
-    //     bottom y=28.2 rel hex, above terrain label top y=29.5.
+    //     hex.y-33, r12.5) clears right hair/hand; terrain label
+    //     top y=29.5 rel hex stays clear below the plinth.
     // (2) number tokens + labels render in tokenLayer ABOVE this
     //     layer (see assembly order), so even the hop/bob animation
     //     can never cover the number. pointer-events none.
@@ -6953,7 +6933,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         // Strong ground shadow: wide soft pool + dense core, offset
         // down-right away from the upper-left light. Counter-phase
         // shrink/fade while the figure bobs (see .robber-shadow).
-        '<ellipse class="robber-aura" cx="0" cy="23" rx="26" ry="7.6" fill="rgba(220,60,45,0.32)"/>' +
         '<ellipse class="robber-shadow" cx="3" cy="24.6" rx="23" ry="6.4" fill="rgba(2,5,9,0.42)"/>' +
         '<ellipse class="robber-shadow" cx="2.4" cy="24" rx="17.5" ry="5.2" fill="rgba(2,5,9,0.58)"/>' +
         '<ellipse class="robber-shadow" cx="1.8" cy="23.4" rx="12.5" ry="3.9" fill="rgba(0,0,0,0.66)"/>' +
@@ -7029,8 +7008,6 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
           '<path d="M-5.6,-3.4 Q0,-5.4 5.6,-3.4 L4.9,0.6 Q0,2 -4.9,0.6 Z" fill="#fff8ec" stroke="#2a0a10" stroke-width="1.3" stroke-linejoin="round"/>' +
           '<path d="M-5.2,-1.6 Q0,-3.2 5.2,-1.6 M-2.6,-4 L-2.4,1.2 M0,-4.4 L0,1.7 M2.6,-4 L2.4,1.2" fill="none" stroke="#8a6a55" stroke-width="0.9"/>' +
         '</g></g>' +
-        '<rect x="-24" y="19.8" width="48" height="8.4" rx="4.2" fill="rgba(122,38,30,0.97)" stroke="rgba(255,240,224,0.85)" stroke-width="1"/>' +
-        '<text x="0.4" y="24.1" text-anchor="middle" dominant-baseline="central" font-size="6.6" font-weight="800" letter-spacing="0.9" fill="#fff6ea">BLOCKED</text>' +
       '</g>';
 
     // Last-event highlight: where the robber/build just landed.
