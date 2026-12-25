@@ -1534,6 +1534,39 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 #dicePop .dice-stage{z-index:2}
 #dicePop.impact-frame{filter:invert(1) hue-rotate(180deg)}
 @media (prefers-reduced-motion:reduce){#diceCometCanvas{display:none!important}#dicePop.impact-frame{filter:none}}
+
+/* v72 POLISHED DICE CINEMATIC — clean, professional, less clutter.
+   One eased camera dolly, curved comet paths, readable dice, single
+   purple reveal. No phase labels, cracks, crater, lightning or rings. */
+#dicePop{background:radial-gradient(ellipse 70% 52% at 50% 44%,rgba(76,29,149,.34),transparent 68%),radial-gradient(circle at 16% 46%,rgba(225,29,72,.20),transparent 42%),radial-gradient(circle at 84% 46%,rgba(37,99,235,.22),transparent 42%),rgba(5,3,14,.88);backdrop-filter:blur(6px) saturate(1.15);-webkit-backdrop-filter:blur(6px) saturate(1.15);transition:opacity .45s cubic-bezier(.22,1,.36,1),visibility .45s}
+.dice-phase,.dice-hint,.dice-cracks,.dice-crater,.dice-lightning,.dice-impact,.dice-ring,.dice-orb,.dice-flames:before,.dice-flames:after{display:none!important}
+.dice-domain{opacity:.35}
+#dicePop.show .dice-stage{animation:polishCamera 2.6s cubic-bezier(.22,1,.36,1) both}
+@keyframes polishCamera{0%{transform:scale(.82) translateY(18px)}55%{transform:scale(.96) translateY(4px)}78%{transform:scale(1.035) translateY(-2px)}100%{transform:scale(1) translateY(0)}}
+#dicePop.landed .dice-stage{animation:polishImpact .7s cubic-bezier(.22,1,.36,1) both}
+@keyframes polishImpact{0%{transform:scale(1.035)}38%{transform:translateY(3px) scale(1.008)}100%{transform:none}}
+#dicePop.settling .dice-stage{animation:polishSettle .62s cubic-bezier(.55,0,.25,1) both}
+@keyframes polishSettle{to{transform:translate(30vw,-34vh) scale(.18);opacity:0}}
+#dicePop.show .dice-big:first-child{animation:polishDiceL 2.6s cubic-bezier(.22,1,.36,1) both}
+#dicePop.show .dice-big:nth-child(2){animation:polishDiceR 2.6s cubic-bezier(.22,1,.36,1) both}
+@keyframes polishDiceL{0%{opacity:0;transform:translate(-40vw,6vh) scale(.06)}12%{opacity:1}42%{transform:translate(-25vw,-4.5vh) scale(.34)}68%{transform:translate(-11vw,-1.6vh) scale(.72)}82%{transform:translate(6px,0) scale(1)}90%{transform:translate(-22px,-7px) scale(.99)}100%{opacity:1;transform:translate(0,0) scale(1)}}
+@keyframes polishDiceR{0%{opacity:0;transform:translate(40vw,-6vh) scale(.06)}12%{opacity:1}42%{transform:translate(25vw,4.5vh) scale(.34)}68%{transform:translate(11vw,1.6vh) scale(.72)}82%{transform:translate(-6px,0) scale(1)}90%{transform:translate(22px,7px) scale(.99)}100%{opacity:1;transform:translate(0,0) scale(1)}}
+#dicePop.show .dice-big:first-child .cube{animation:polishCubeL 2.6s cubic-bezier(.33,1,.42,1) both}
+#dicePop.show .dice-big:nth-child(2) .cube{animation:polishCubeR 2.6s cubic-bezier(.33,1,.42,1) both}
+@keyframes polishCubeL{0%{transform:rotateX(-34deg) rotateY(-112deg) rotateZ(-5deg)}55%{transform:rotateX(-26deg) rotateY(-66deg) rotateZ(-2deg)}82%{transform:rotateX(-20deg) rotateY(-38deg)}100%{transform:rotateX(-18deg) rotateY(-26deg)}}
+@keyframes polishCubeR{0%{transform:rotateX(-34deg) rotateY(112deg) rotateZ(5deg)}55%{transform:rotateX(-26deg) rotateY(66deg) rotateZ(2deg)}82%{transform:rotateX(-20deg) rotateY(38deg)}100%{transform:rotateX(-18deg) rotateY(26deg)}}
+.cube-face{border-radius:14%;border:2px solid rgba(10,6,20,.9);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset -12px -14px 24px rgba(0,0,0,.34),0 18px 34px rgba(0,0,0,.38)}
+.cube-face:after{transition:opacity .85s cubic-bezier(.22,1,.36,1)}
+.cube-pip{box-shadow:0 0 0 2px rgba(10,6,20,.85),0 2px 5px rgba(0,0,0,.45)}
+#dicePop.landed .dice-flash{animation:polishFlash .75s cubic-bezier(.22,1,.36,1) both}
+@keyframes polishFlash{0%{opacity:0}22%{opacity:.55}100%{opacity:0}}
+#dicePop.hollow .dice-hollow{animation:polishHollow 1s cubic-bezier(.22,1,.36,1) both}
+@keyframes polishHollow{0%{opacity:0;transform:translate(-50%,-50%) scale(.25)}42%{opacity:.75}100%{opacity:0;transform:translate(-50%,-50%) scale(2.4)}}
+#dicePop.landed .dice-total{animation:polishTotal .85s cubic-bezier(.22,1,.36,1) .08s both;text-shadow:0 0 18px rgba(216,180,254,.95),0 0 54px rgba(168,85,247,.85),0 4px 18px rgba(0,0,0,.7)}
+@keyframes polishTotal{0%{opacity:0;transform:translateY(22px) scale(.82);filter:blur(8px)}100%{opacity:1;transform:none;filter:blur(0)}}
+#dicePop.landed .dice-label{animation:polishLabel .7s cubic-bezier(.22,1,.36,1) .28s both}
+@keyframes polishLabel{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){#dicePop.show .dice-stage,#dicePop.show .dice-big,#dicePop.show .dice-big .cube{animation:none!important}}
 </style>
 </head>
 <body>
@@ -1689,7 +1722,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v71"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v72"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -2349,7 +2382,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var cols = ["#a855f7", "#e9d5ff", "#7c3aed", "#d946ef", "#c084fc", "#ffffff", "#f43f5e", "#3b82f6"];
     for (var i = 0; i < 360; i++) {
       var sp = document.createElement("span");
-      var debris = i < 96;
+      var debris = i < 22;
       var size = debris ? 11 + Math.random() * 22 : 4 + Math.random() * 10;
       sp.style.setProperty("--s", size.toFixed(1) + "px");
       sp.style.setProperty("--h", (Math.random() < 0.35 ? size * 2.6 : size).toFixed(1) + "px");
@@ -2380,7 +2413,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function cometLerp(a,b,t){return [Math.round(a[0]+(b[0]-a[0])*t),Math.round(a[1]+(b[1]-a[1])*t),Math.round(a[2]+(b[2]-a[2])*t)];}
   function cometRgba(c,a){return "rgba("+c[0]+","+c[1]+","+c[2]+","+a+")";}
   function cometColor(side,now){
-    var t=Math.max(0,Math.min(1,(now-cometStart-2380)/700));
+    var t=Math.max(0,Math.min(1,(now-cometStart-2130)/620));
     t=t*t*(3-2*t);
     return cometLerp(side===0?COMET_RED:COMET_BLUE,COMET_PURPLE,t);
   }
@@ -2450,12 +2483,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var radius=Math.max(5,r.width*0.42);
       var col=cometColor(side,now);
       head.hist.push({x:hx,y:hy,t:now,r:radius});
-      while(head.hist.length&&now-head.hist[0].t>460)head.hist.shift();
+      while(head.hist.length&&now-head.hist[0].t>640)head.hist.shift();
       /* tapered ribbon tail from head history */
       for(var h=1;h<head.hist.length;h++){
-        var p0=head.hist[h-1],p1=head.hist[h],age=(now-p1.t)/460;
+        var p0=head.hist[h-1],p1=head.hist[h],age=(now-p1.t)/640;
         var wdt=Math.max(0.4,p1.r*1.25*(1-age));
-        ctx.strokeStyle=cometRgba(col,0.30*(1-age)*(1-age));
+        ctx.strokeStyle=cometRgba(col,0.20*(1-age)*(1-age));
         ctx.lineWidth=wdt;ctx.lineCap="round";
         ctx.beginPath();ctx.moveTo(p0.x,p0.y);ctx.lineTo(p1.x,p1.y);ctx.stroke();
         ctx.strokeStyle="rgba(255,255,255,"+(0.20*(1-age)*(1-age))+")";
@@ -2464,9 +2497,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
       /* emit recycled particles: rate follows head speed + size */
       var elapsed=now-cometStart;
-      var emitting=elapsed<3050;
+      var emitting=elapsed<2600;
       if(emitting){
-        head.acc+=dt*(150+Math.min(420,speed*0.55)+radius*1.6);
+        head.acc+=dt*(85+Math.min(260,speed*0.34)+radius*1.05);
         var ux=speed>1?head.vx/speed:(side===0?1:-1), uy=speed>1?head.vy/speed:0;
         while(head.acc>=1){
           head.acc-=1;
@@ -2479,13 +2512,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         }
       }
       /* white-hot head glow */
-      var grad=ctx.createRadialGradient(hx,hy,0,hx,hy,radius*1.85);
+      var grad=ctx.createRadialGradient(hx,hy,0,hx,hy,radius*1.45);
       grad.addColorStop(0,"rgba(255,255,255,0.95)");
       grad.addColorStop(0.22,cometRgba(col,0.75));
       grad.addColorStop(0.55,cometRgba(col,0.28));
       grad.addColorStop(1,cometRgba(col,0));
       ctx.fillStyle=grad;
-      ctx.beginPath();ctx.arc(hx,hy,radius*1.85,0,Math.PI*2);ctx.fill();
+      ctx.beginPath();ctx.arc(hx,hy,radius*1.45,0,Math.PI*2);ctx.fill();
     }
     /* particles: age fade + shrink, additive */
     for(var i=0;i<cometPool.length;i++){
@@ -2558,7 +2591,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     el.classList.remove("leaving", "landed", "settling", "charging", "orbiting", "frozen", "hollow");
     el.classList.add("show", "rolling", "charging");
     $("diceLabel").textContent = (item.name ? item.name + " rolled" : "Rolling…");
-    var phaseEl = $("dicePhase"); if (phaseEl) phaseEl.textContent = reduced ? "" : "Comets";
+    var phaseEl = $("dicePhase"); if (phaseEl) phaseEl.textContent = "";
     function setPhase(txt) { if (!phaseEl || reduced) return; phaseEl.style.opacity = "0"; setTimeout(function(){ phaseEl.textContent = txt; phaseEl.style.opacity = "1"; }, 180); }
     $("diceTotal").textContent = "";
     el.setAttribute("aria-label", "Rolling dice");
@@ -2576,10 +2609,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     } else {
       setFaces(item.d1, item.d2); // true cube spins; front face is the result
       startDiceComets();
-      dicePopLater(function(){ el.classList.remove("charging"); el.classList.add("orbiting"); setPhase("Zoom in"); }, 700);
-      dicePopLater(function(){ el.classList.remove("orbiting"); el.classList.add("frozen"); setPhase("Clash"); cometImpact(false); if (navigator.vibrate) { try { navigator.vibrate([60,40,90]); } catch(e){} } }, 2380);
-      dicePopLater(function(){ el.classList.add("hollow"); setPhase("Purple roll"); }, 2560);
-      dicePopLater(land, 2720);
+      dicePopLater(function(){ el.classList.remove("charging"); el.classList.add("orbiting"); }, 650);
+      dicePopLater(function(){ el.classList.remove("orbiting"); el.classList.add("frozen"); cometImpact(false); if (navigator.vibrate) { try { navigator.vibrate([60,40,90]); } catch(e){} } }, 2130);
+      dicePopLater(function(){ el.classList.add("hollow"); }, 2220);
+      dicePopLater(land, 2320);
     }
     function land() {
       if (landed) return; landed = true;
@@ -2589,7 +2622,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       $("diceTotal").textContent = item.total;
       el.classList.remove("rolling","charging","orbiting","frozen"); el.classList.add("landed","hollow");
       el.setAttribute("aria-label", "Rolled " + item.d1 + " and " + item.d2 + ", total " + item.total);
-      cometImpact(true); burstDiceExplosion(); diceLightning(); diceDomainCracks();
+      cometImpact(true); burstDiceExplosion();
       turnPopHaptic(); if (navigator.vibrate) { try { navigator.vibrate([70,45,110,45,70]); } catch(e){} }
       if (item.onLand) item.onLand();
       dicePopLater(function () { el.classList.add("settling"); }, 980);
