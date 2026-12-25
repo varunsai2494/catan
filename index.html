@@ -1,0 +1,2815 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Catan Offline — Pass & Play</title>
+<style>
+:root {
+  --bg: #0b1622;
+  --panel: #122233;
+  --panel-2: #182d42;
+  --border: rgba(255,255,255,0.11);
+  --text: #eef4fa;
+  --muted: #8fa6bd;
+  --gold: #f5b942;
+  --emerald: #10b981;
+  --crimson: #ef4444;
+  --sky: #38bdf8;
+  --p-red: #e53935;
+  --p-blue: #1e88e5;
+  --p-white: #f1f5f9;
+  --p-orange: #fb8c00;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100dvh; overflow: hidden;
+  background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 14px; line-height: 1.3; user-select: none;
+}
+button, input { font-family: inherit; color: inherit; }
+button {
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+  border-radius: 10px; padding: 8px 12px; font-weight: 600; cursor: pointer;
+  transition: transform 0.1s ease, opacity 0.15s ease, background 0.15s ease;
+}
+button:active:not(:disabled) { transform: scale(0.96); }
+button:disabled { opacity: 0.42; cursor: not-allowed; }
+.btn-primary { background: linear-gradient(135deg, #2563eb, #1d4ed8); border-color: rgba(255,255,255,0.2); }
+.btn-emerald { background: linear-gradient(135deg, #10b981, #059669); border-color: rgba(255,255,255,0.2); color: #fff; }
+.btn-gold { background: linear-gradient(135deg, #f59e0b, #d97706); border-color: rgba(255,255,255,0.25); color: #111827; }
+.btn-danger { background: linear-gradient(135deg, #ef4444, #b91c1c); border-color: rgba(255,255,255,0.2); color: #fff; }
+.btn-ghost { background: transparent; border-color: var(--border); }
+.hidden { display: none !important; }
+
+/* Error Banner */
+#errorBanner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 9999;
+  background: #7f1d1d; color: #fecaca; padding: 8px 12px; font-size: 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  border-bottom: 1px solid #ef4444;
+}
+#errorBanner button { padding: 4px 8px; font-size: 11px; background: #991b1b; border-color: #f87171; }
+
+/* Toast */
+#toast {
+  position: fixed; top: 56px; left: 50%; transform: translateX(-50%) translateY(-10px);
+  z-index: 900; background: rgba(15, 23, 42, 0.95); color: #fff;
+  border: 1px solid rgba(255,255,255,0.18); border-radius: 999px;
+  padding: 7px 14px; font-size: 12.5px; font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.45); pointer-events: none;
+  opacity: 0; transition: opacity 0.2s ease, transform 0.2s ease; max-width: 92vw; text-align: center;
+}
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* Setup Screen */
+#setupScreen {
+  width: 100%; height: 100dvh; overflow-y: auto; padding: 20px 16px 32px;
+  background: radial-gradient(circle at 50% 0%, #173452 0%, #0b1622 70%);
+}
+.setup-card {
+  max-width: 480px; margin: 0 auto; background: rgba(18, 34, 51, 0.92);
+  border: 1px solid var(--border); border-radius: 18px; padding: 18px;
+  box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+}
+.setup-title { margin: 0 0 4px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+.setup-sub { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+.count-row { display: flex; gap: 8px; margin-bottom: 14px; }
+.count-btn { flex: 1; padding: 10px; font-size: 14px; }
+.count-btn.active { background: #2563eb; border-color: #60a5fa; color: #fff; }
+.player-setup-row {
+  background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+  border-radius: 12px; padding: 10px; margin-bottom: 10px;
+}
+.ps-top { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ps-name {
+  flex: 1; background: #0d1b2a; border: 1px solid var(--border);
+  border-radius: 8px; padding: 7px 10px; font-size: 14px; font-weight: 600;
+}
+.swatch-row { display: flex; gap: 6px; }
+.swatch {
+  width: 26px; height: 26px; border-radius: 50%; border: 2px solid transparent; cursor: pointer;
+}
+.swatch.selected { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,0.35); transform: scale(1.08); }
+.ps-pin-row { display: flex; gap: 6px; align-items: center; }
+.ps-pin {
+  flex: 1; background: #0d1b2a; border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px 10px; font-size: 13px;
+}
+.skip-row { display: flex; align-items: center; gap: 8px; margin: 12px 0 16px; font-size: 13px; color: var(--muted); }
+.skip-row input { width: 17px; height: 17px; accent-color: var(--emerald); }
+
+/* Main App Single-Screen Layout */
+#gameScreen {
+  display: flex; flex-direction: column; width: 100%; height: 100dvh; overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, #123352 0%, #091726 85%);
+}
+.top-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 10px; background: rgba(11, 22, 34, 0.92);
+  border-bottom: 1px solid var(--border); flex-shrink: 0; z-index: 30;
+}
+.top-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.turn-dot { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; border: 1.5px solid rgba(255,255,255,0.6); }
+.turn-label { font-weight: 800; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phase-pill {
+  font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.35);
+  white-space: nowrap;
+}
+.phase-pill.danger { background: rgba(239,68,68,0.2); color: #fca5a5; border-color: rgba(239,68,68,0.5); }
+.phase-pill.gold { background: rgba(245,185,66,0.2); color: #fde68a; border-color: rgba(245,185,66,0.45); }
+.top-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.icon-btn { padding: 5px 9px; font-size: 14px; border-radius: 8px; }
+
+/* Public Scoreboard Strip */
+#scoreboard {
+  display: flex; gap: 6px; padding: 6px 8px; overflow-x: auto; flex-shrink: 0;
+  background: rgba(11, 22, 34, 0.72); border-bottom: 1px solid var(--border); z-index: 25;
+}
+#scoreboard::-webkit-scrollbar { display: none; }
+.sb-card {
+  flex: 1; min-width: 112px; background: rgba(18, 34, 51, 0.88);
+  border: 1.5px solid var(--border); border-radius: 10px; padding: 5px 7px;
+  cursor: pointer; transition: border-color 0.15s, background 0.15s;
+}
+.sb-card.active-turn { border-color: var(--gold); background: rgba(245, 185, 66, 0.12); }
+.sb-card.viewing { box-shadow: inset 0 0 0 1.5px var(--sky); }
+.sb-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 3px; }
+.sb-name { display: flex; align-items: center; gap: 5px; font-weight: 700; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-vp { font-weight: 800; font-size: 12.5px; color: var(--gold); white-space: nowrap; }
+.sb-meta { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--muted); gap: 4px; }
+.sb-badges { display: flex; gap: 3px; margin-top: 2px; flex-wrap: wrap; }
+.mini-badge {
+  font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 999px;
+  background: rgba(245, 185, 66, 0.2); color: #fde68a; border: 1px solid rgba(245,185,66,0.4);
+}
+.mini-badge.red { background: rgba(239,68,68,0.22); color: #fecaca; border-color: rgba(239,68,68,0.5); }
+
+/* Contextual Banners */
+#bannerStack { flex-shrink: 0; z-index: 24; }
+.ctx-banner {
+  padding: 7px 10px; font-size: 12px; font-weight: 700;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.ctx-banner.robber {
+  background: linear-gradient(90deg, rgba(185,28,28,0.92), rgba(127,29,29,0.92));
+  border-bottom: 1px solid #f87171; color: #fff;
+  animation: pulseBanner 1.4s infinite ease-in-out;
+}
+.ctx-banner.discard {
+  background: linear-gradient(90deg, rgba(180,83,9,0.92), rgba(146,64,14,0.92));
+  border-bottom: 1px solid #fbbf24; color: #fff;
+}
+.ctx-banner.build {
+  background: rgba(16, 185, 129, 0.22); border-bottom: 1px solid rgba(16,185,129,0.5); color: #a7f3d0;
+}
+.ctx-banner.trade {
+  background: rgba(15, 39, 66, 0.95); border-bottom: 1px solid rgba(56, 189, 248, 0.45); color: #e0f2fe;
+}
+@keyframes pulseBanner { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.18); } }
+.trade-pills { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+.status-pill {
+  font-size: 10.5px; padding: 2px 6px; border-radius: 999px; font-weight: 700;
+  background: rgba(255,255,255,0.08); border: 1px solid var(--border);
+}
+.status-pill.declined { background: rgba(239,68,68,0.2); color: #fca5a5; border-color: rgba(239,68,68,0.45); }
+.status-pill.countered { background: rgba(245,185,66,0.22); color: #fde68a; border-color: rgba(245,185,66,0.45); }
+
+/* Board Stage */
+.board-stage {
+  position: relative; flex: 1; min-height: 0; width: 100%;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+#boardSvg {
+  width: 100%; height: 100%; max-width: 640px; max-height: 620px; display: block;
+  touch-action: manipulation;
+}
+
+/* SVG Board Animations & Interactive Targets */
+.hex-target { cursor: pointer; }
+.hex-target .hex-outline {
+  stroke: #fbbf24; stroke-width: 4; stroke-dasharray: 7 4;
+  animation: dashSpin 1.1s linear infinite;
+}
+@keyframes dashSpin { to { stroke-dashoffset: -22; } }
+.blocked-border {
+  stroke: #ef4444; stroke-width: 4.5; fill: none;
+  animation: blockedPulse 1.3s ease-in-out infinite;
+}
+@keyframes blockedPulse { 0%,100% { stroke-opacity: 0.95; stroke-width: 4.5; } 50% { stroke-opacity: 0.45; stroke-width: 6.5; } }
+#robberToken {
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+#robberToken.hopping .robber-inner {
+  animation: robberHop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes robberHop {
+  0% { transform: scale(1) translateY(0); }
+  45% { transform: scale(1.38) translateY(-14px); }
+  100% { transform: scale(1) translateY(0); }
+}
+.robber-aura { animation: auraPulse 1.6s ease-in-out infinite; }
+@keyframes auraPulse { 0%,100% { opacity: 0.45; r: 22; } 50% { opacity: 0.85; r: 27; } }
+.shockwave {
+  fill: none; stroke: #ef4444; stroke-width: 4; opacity: 0; pointer-events: none;
+}
+.shockwave.boom { animation: shockBoom 0.65s ease-out forwards; }
+@keyframes shockBoom {
+  0% { r: 10; opacity: 0.95; stroke-width: 5; }
+  100% { r: 54; opacity: 0; stroke-width: 1; }
+}
+.token-glow-gold {
+  stroke: #fbbf24 !important; stroke-width: 4.5 !important;
+  filter: drop-shadow(0 0 8px #f59e0b);
+}
+.token-glow-red {
+  stroke: #ef4444 !important; stroke-width: 4.5 !important;
+  filter: drop-shadow(0 0 8px #ef4444);
+}
+.edge-hit { cursor: pointer; }
+.edge-pulse { animation: buildPulse 1.1s ease-in-out infinite; }
+.vertex-hit { cursor: pointer; }
+.vertex-pulse { animation: buildPulse 1.1s ease-in-out infinite; }
+@keyframes buildPulse { 0%,100% { opacity: 0.95; } 50% { opacity: 0.4; } }
+
+/* Bottom-Right Map Dice & Turn Action Widget */
+#mapTurnWidget {
+  position: absolute; right: 10px; bottom: 10px; z-index: 20;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+  pointer-events: auto;
+}
+.roll-widget-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 9px 12px; border-radius: 16px;
+  background: linear-gradient(145deg, #1b3654, #102438);
+  border: 2px solid var(--gold);
+  box-shadow: 0 8px 22px rgba(0,0,0,0.5), 0 0 0 0 rgba(245, 185, 66, 0.55);
+  animation: waitPulse 1.7s infinite;
+}
+@keyframes waitPulse {
+  0% { box-shadow: 0 8px 22px rgba(0,0,0,0.5), 0 0 0 0 rgba(245, 185, 66, 0.6); }
+  70% { box-shadow: 0 8px 22px rgba(0,0,0,0.5), 0 0 0 11px rgba(245, 185, 66, 0); }
+  100% { box-shadow: 0 8px 22px rgba(0,0,0,0.5), 0 0 0 0 rgba(245, 185, 66, 0); }
+}
+.dice-pair { display: flex; gap: 6px; align-items: center; justify-content: center; }
+.die-svg { width: 32px; height: 32px; display: block; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.45)); }
+.die-svg.idle { animation: diceIdle 2.2s ease-in-out infinite; }
+.die-svg.idle:nth-child(2) { animation-delay: 0.25s; }
+@keyframes diceIdle { 0%,100% { transform: rotate(-4deg); } 50% { transform: rotate(5deg) translateY(-2px); } }
+.die-svg.rolling { animation: diceTumble 0.22s linear infinite; }
+.die-svg.rolling:nth-child(2) { animation-direction: reverse; }
+@keyframes diceTumble {
+  0% { transform: rotate(0deg) scale(1.06); }
+  50% { transform: rotate(180deg) scale(0.92); }
+  100% { transform: rotate(360deg) scale(1.06); }
+}
+.die-svg.pop { animation: dicePop 0.35s cubic-bezier(0.22, 1.4, 0.36, 1); }
+@keyframes dicePop { 0% { transform: scale(1.32); } 100% { transform: scale(1); } }
+.widget-caption { font-size: 10.5px; font-weight: 800; letter-spacing: 0.02em; color: #fde68a; }
+.mini-dice-badge {
+  display: flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 12px;
+  background: rgba(15, 23, 42, 0.88); border: 1px solid var(--border);
+  font-size: 12px; font-weight: 800; color: #fff;
+}
+.mini-dice-badge .die-svg { width: 20px; height: 20px; }
+.end-turn-btn {
+  display: flex; flex-direction: column; align-items: center; padding: 8px 13px; border-radius: 14px;
+  background: linear-gradient(135deg, #10b981, #047857);
+  border: 2px solid #6ee7b7; color: #fff;
+  box-shadow: 0 8px 20px rgba(0,0,0,0.45), 0 0 0 0 rgba(16,185,129,0.55);
+  animation: endPulse 1.8s infinite;
+}
+@keyframes endPulse {
+  0% { box-shadow: 0 8px 20px rgba(0,0,0,0.45), 0 0 0 0 rgba(16,185,129,0.55); }
+  70% { box-shadow: 0 8px 20px rgba(0,0,0,0.45), 0 0 0 10px rgba(16,185,129,0); }
+  100% { box-shadow: 0 8px 20px rgba(0,0,0,0.45), 0 0 0 0 rgba(16,185,129,0); }
+}
+.end-turn-main { font-size: 13px; font-weight: 800; }
+.end-turn-sub { font-size: 9.5px; font-weight: 600; opacity: 0.9; }
+.phase-corner-pill {
+  padding: 6px 10px; border-radius: 12px; font-size: 11px; font-weight: 800;
+  background: rgba(15, 23, 42, 0.88); border: 1px solid var(--border); color: #e2e8f0;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+}
+
+/* Bottom Hand Dock */
+#bottomDock {
+  display: flex; align-items: center; gap: 6px;
+  padding: 7px 8px calc(7px + var(--safe-bottom));
+  background: rgba(11, 22, 34, 0.96); border-top: 1px solid var(--border);
+  flex-shrink: 0; z-index: 35;
+}
+.dock-pill {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 9px 6px; border-radius: 12px; background: var(--panel);
+  border: 1.5px solid var(--border); font-size: 12px; font-weight: 700; position: relative;
+  min-width: 0;
+}
+.dock-pill.active-turn { border-color: var(--gold); }
+.dock-pill.open { background: #1e3a5f; border-color: var(--sky); }
+.dock-pill span.dn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-alert {
+  position: absolute; top: -4px; right: -3px; width: 10px; height: 10px;
+  border-radius: 50%; background: var(--crimson); border: 1.5px solid #0b1622;
+}
+
+/* Slide-Up Private Hand Drawer */
+#drawerBackdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.52); z-index: 50;
+  opacity: 0; pointer-events: none; transition: opacity 0.2s ease;
+}
+#drawerBackdrop.open { opacity: 1; pointer-events: auto; }
+#handDrawer {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+  max-height: 78dvh; background: #102030;
+  border-top: 1px solid rgba(255,255,255,0.16); border-radius: 20px 20px 0 0;
+  box-shadow: 0 -12px 36px rgba(0,0,0,0.6);
+  transform: translateY(105%); transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  display: flex; flex-direction: column; overflow: hidden;
+  padding-bottom: var(--safe-bottom);
+}
+#handDrawer.open { transform: translateY(0); }
+.drawer-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 14px 10px; border-bottom: 1px solid var(--border); flex-shrink: 0;
+}
+.drawer-title { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 15px; }
+.drawer-body { overflow-y: auto; padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 12px; }
+
+/* Lock Screen Inside Drawer */
+.lock-box {
+  text-align: center; padding: 18px 10px; display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.lock-box input {
+  width: 210px; text-align: center; padding: 10px; border-radius: 10px;
+  background: #0a1520; border: 1px solid var(--border); font-size: 16px;
+}
+
+/* Resource Cards (Strictly Read-Only) */
+.res-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.res-card {
+  background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+  border-radius: 10px; padding: 7px 4px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+}
+.res-icon { font-size: 19px; line-height: 1.1; }
+.res-name { font-size: 10px; color: var(--muted); font-weight: 600; }
+.res-qty { font-size: 16px; font-weight: 800; }
+.discard-btn {
+  margin-top: 4px; padding: 3px 6px; font-size: 10.5px; border-radius: 6px;
+  background: #b91c1c; border-color: #f87171; color: #fff; width: 100%;
+}
+
+/* Action Sections */
+.sec-label { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 6px; }
+.build-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
+.build-btn {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 9px 10px; text-align: left;
+}
+.build-btn .b-title { font-size: 12.5px; font-weight: 800; }
+.build-btn .b-cost { font-size: 10.5px; color: var(--muted); font-weight: 600; }
+
+/* Dev Cards */
+.dev-list { display: flex; flex-direction: column; gap: 6px; }
+.dev-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+  border-radius: 10px; padding: 8px 10px;
+}
+.dev-meta { font-size: 12px; font-weight: 700; }
+.dev-sub { font-size: 10.5px; color: var(--muted); }
+
+/* Private Notice & Incoming Trade Cards */
+.notice-box {
+  background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56,189,248,0.35);
+  border-radius: 10px; padding: 8px 10px; font-size: 12px; color: #e0f2fe;
+}
+.trade-card {
+  background: rgba(15, 39, 66, 0.72); border: 1px solid rgba(56, 189, 248, 0.4);
+  border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px;
+}
+.trade-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.trade-actions button { flex: 1; min-width: 82px; font-size: 12px; padding: 8px 6px; }
+
+/* Unified Tap-to-Add Trade Bottom Sheet */
+#tradeSheetBackdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.62); z-index: 80;
+  opacity: 0; pointer-events: none; transition: opacity 0.2s ease;
+}
+#tradeSheetBackdrop.open { opacity: 1; pointer-events: auto; }
+#tradeSheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 90;
+  background: #122538; border-top: 1px solid rgba(255,255,255,0.2);
+  border-radius: 20px 20px 0 0; box-shadow: 0 -14px 40px rgba(0,0,0,0.65);
+  transform: translateY(105%); transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  padding: 12px 14px calc(16px + var(--safe-bottom)); max-height: 85dvh; overflow-y: auto;
+}
+#tradeSheet.open { transform: translateY(0); }
+.trade-strip {
+  display: flex; align-items: center; gap: 8px; background: #0b1826;
+  border: 1px solid var(--border); border-radius: 12px; padding: 9px 10px; margin: 10px 0 12px;
+}
+.strip-side { flex: 1; min-width: 0; }
+.strip-lbl { font-size: 10px; font-weight: 800; color: var(--muted); margin-bottom: 4px; }
+.chip-wrap { display: flex; flex-wrap: wrap; gap: 4px; min-height: 26px; align-items: center; }
+.t-chip {
+  padding: 3px 7px; border-radius: 999px; font-size: 12px; font-weight: 800;
+  background: rgba(56,189,248,0.18); border: 1px solid rgba(56,189,248,0.45); color: #e0f2fe;
+  cursor: pointer;
+}
+.t-chip.give { background: rgba(245,185,66,0.18); border-color: rgba(245,185,66,0.45); color: #fde68a; }
+.tap-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 12px; }
+.tap-card {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 8px 4px; border-radius: 10px; background: var(--panel);
+  border: 1px solid var(--border); font-size: 11px; font-weight: 700;
+}
+.tap-card .tc-i { font-size: 18px; }
+.tap-card .tc-q { font-size: 11px; color: var(--gold); font-weight: 800; }
+
+/* Modals (Menu, Steal, Dev Picker, Victory) */
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.68); z-index: 120;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.modal-box {
+  width: 100%; max-width: 420px; max-height: 82dvh; overflow-y: auto;
+  background: #122436; border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 18px; padding: 16px; box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+}
+.modal-title { margin: 0 0 10px; font-size: 17px; font-weight: 800; }
+.log-list {
+  max-height: 240px; overflow-y: auto; background: #0b1622;
+  border: 1px solid var(--border); border-radius: 10px; padding: 8px;
+  font-size: 12px; display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px;
+}
+.log-entry { color: #cbd5e1; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 4px; }
+.confirm-inline {
+  background: rgba(239,68,68,0.14); border: 1px solid rgba(239,68,68,0.4);
+  border-radius: 10px; padding: 9px; margin-top: 8px; display: flex; flex-direction: column; gap: 8px;
+}
+
+/* WebRTC Live Sync */
+.sync-btn { display: flex; align-items: center; gap: 4px; padding: 5px 9px; font-size: 12px; font-weight: 800; border-radius: 8px; }
+.sync-btn.live { background: rgba(16, 185, 129, 0.2); border-color: rgba(16, 185, 129, 0.55); color: #6ee7b7; }
+.sync-btn.viewer { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.55); color: #7dd3fc; }
+.sync-textarea {
+  width: 100%; min-height: 76px; background: #0a1520; color: #e2e8f0;
+  border: 1px solid var(--border); border-radius: 10px; padding: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+  resize: vertical; user-select: text; -webkit-user-select: text;
+}
+.sync-step {
+  background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+  border-radius: 12px; padding: 10px; margin-bottom: 10px;
+}
+.sync-step-title { font-size: 12px; font-weight: 800; color: var(--sky); margin-bottom: 6px; }
+.peer-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px;
+  border-radius: 999px; font-size: 11px; font-weight: 700;
+  background: rgba(16,185,129,0.16); border: 1px solid rgba(16,185,129,0.4); color: #a7f3d0;
+}
+.ctx-banner.viewer-bar {
+  background: rgba(14, 116, 144, 0.35); border-bottom: 1px solid rgba(56, 189, 248, 0.45); color: #bae6fd;
+}
+
+</style>
+</head>
+<body>
+<div id="jsBlockedBanner" style="background:#b45309;color:#fff;padding:10px 14px;font-size:12.5px;font-weight:700;text-align:center;">⚠ JavaScript is blocked in this preview (e.g. iOS Files Quick Look). Open in Safari/Chrome or host via Netlify Drop / GitHub Pages.</div>
+
+<div id="errorBanner" class="hidden">
+  <span id="errorText"></span>
+  <button id="dismissErrorBtn" type="button">Dismiss</button>
+</div>
+<div id="toast"></div>
+
+<!-- SETUP SCREEN -->
+<div id="setupScreen">
+  <div class="setup-card">
+    <h1 class="setup-title">Catan Offline</h1>
+    <p class="setup-sub">Single-screen Pass &amp; Play · Standard Catan Rules</p>
+    <div class="sec-label">Players</div>
+    <div class="count-row" id="countRow">
+      <button type="button" class="count-btn" data-count="2">2 Players</button>
+      <button type="button" class="count-btn" data-count="3">3 Players</button>
+      <button type="button" class="count-btn active" data-count="4">4 Players</button>
+    </div>
+    <div id="playerSetupList"></div>
+    <label class="skip-row">
+      <input type="checkbox" id="skipPasswordsChk" checked>
+      <span>Skip passwords for now (open hands with 1 tap)</span>
+    </label>
+    <button type="button" id="startGameBtn" class="btn-emerald" style="width:100%; padding:12px; font-size:15px;">Start Game</button>
+    <button type="button" id="joinViewerSetupBtn" class="btn-ghost" style="width:100%; margin-top:8px; padding:10px; font-size:13px;">📡 Join Existing Game as Live Viewer (WebRTC)</button>
+  </div>
+</div>
+
+<!-- GAME SCREEN -->
+<div id="gameScreen" class="hidden">
+  <header class="top-bar">
+    <div class="top-left">
+      <span id="topTurnDot" class="turn-dot"></span>
+      <span id="topTurnName" class="turn-label">Player 1</span>
+      <span id="topPhasePill" class="phase-pill">Setup 1</span>
+    </div>
+    <div class="top-right">
+      <button type="button" id="syncBtn" class="sync-btn" aria-label="Live Sync">📡 Sync</button>
+      <button type="button" id="menuBtn" class="icon-btn" aria-label="Menu">⚙</button>
+    </div>
+  </header>
+
+  <section id="scoreboard" aria-label="Public Scoreboard"></section>
+  <section id="bannerStack"></section>
+
+  <main class="board-stage">
+    <svg id="boardSvg" viewBox="0 0 600 580" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div id="mapTurnWidget"></div>
+  </main>
+
+  <nav id="bottomDock" aria-label="Player Hands"></nav>
+</div>
+
+<!-- PRIVATE HAND DRAWER -->
+<div id="drawerBackdrop"></div>
+<aside id="handDrawer" aria-label="Private Hand">
+  <div class="drawer-head">
+    <div class="drawer-title">
+      <span id="drawerDot" class="turn-dot"></span>
+      <span id="drawerName">Player</span>
+    </div>
+    <button type="button" id="closeDrawerBtn" class="btn-ghost" style="padding:5px 10px; font-size:12px;">Hide ▾</button>
+  </div>
+  <div id="drawerBody" class="drawer-body"></div>
+</aside>
+
+<!-- UNIFIED TAP-TO-ADD TRADE BOTTOM SHEET -->
+<div id="tradeSheetBackdrop"></div>
+<aside id="tradeSheet" aria-label="Trade Builder">
+  <div style="display:flex; align-items:center; justify-content:space-between;">
+    <strong id="tradeSheetTitle" style="font-size:15px;">Trade (Players / Bank)</strong>
+    <button type="button" id="closeTradeSheetBtn" class="btn-ghost" style="padding:4px 10px; font-size:12px;">Close</button>
+  </div>
+  <div id="tradeSheetContent"></div>
+</aside>
+
+<!-- GENERIC MODAL -->
+<div id="modalBackdrop" class="modal-backdrop hidden">
+  <div id="modalBox" class="modal-box"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var STORAGE_KEY = "catan_offline_v8";
+  var HEX_R = 56;
+  var CX = 300, CY = 290;
+
+  var RESOURCES = ["wood", "brick", "sheep", "wheat", "ore"];
+  var RES_META = {
+    wood:  { name: "Wood",  icon: "🪵", color: "#2d6a4f" },
+    brick: { name: "Brick", icon: "🧱", color: "#b55239" },
+    sheep: { name: "Sheep", icon: "🐑", color: "#8bc34a" },
+    wheat: { name: "Wheat", icon: "🌾", color: "#e6b800" },
+    ore:   { name: "Ore",   icon: "🪨", color: "#64748b" }
+  };
+  var COLORS = [
+    { id: "red",    hex: "#e53935", text: "#fff" },
+    { id: "blue",   hex: "#1e88e5", text: "#fff" },
+    { id: "white",  hex: "#f1f5f9", text: "#0f172a" },
+    { id: "orange", hex: "#fb8c00", text: "#111827" }
+  ];
+  var BUILD_COSTS = {
+    road:       { wood: 1, brick: 1 },
+    settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 },
+    city:       { wheat: 2, ore: 3 },
+    dev:        { sheep: 1, wheat: 1, ore: 1 }
+  };
+  var DEV_NAMES = {
+    knight: "Knight",
+    vp: "Victory Point (+1)",
+    road_building: "Road Building",
+    year_of_plenty: "Year of Plenty",
+    monopoly: "Monopoly"
+  };
+
+  /* ---------- Safe DOM & Utility Helpers ---------- */
+  function $(id) { return document.getElementById(id); }
+  function asArr(v) { return Array.isArray(v) ? v : []; }
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function emptyHand() { return { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 }; }
+  function cloneHand(h) {
+    var o = emptyHand();
+    if (!h) return o;
+    for (var i = 0; i < RESOURCES.length; i++) o[RESOURCES[i]] = Math.max(0, Number(h[RESOURCES[i]]) || 0);
+    return o;
+  }
+  function totalCards(h) {
+    if (!h) return 0;
+    var t = 0;
+    for (var i = 0; i < RESOURCES.length; i++) t += (Number(h[RESOURCES[i]]) || 0);
+    return t;
+  }
+  function hasCost(hand, cost) {
+    for (var k in cost) {
+      if (Object.prototype.hasOwnProperty.call(cost, k)) {
+        if ((hand[k] || 0) < cost[k]) return false;
+      }
+    }
+    return true;
+  }
+  function deductCost(hand, cost) {
+    for (var k in cost) {
+      if (Object.prototype.hasOwnProperty.call(cost, k)) {
+        hand[k] = Math.max(0, (hand[k] || 0) - cost[k]);
+      }
+    }
+  }
+  function addResources(hand, delta) {
+    for (var k in delta) {
+      if (Object.prototype.hasOwnProperty.call(delta, k)) {
+        hand[k] = Math.max(0, (hand[k] || 0) + (delta[k] || 0));
+      }
+    }
+  }
+  function shuffle(arr) {
+    var a = arr.slice();
+    for (var i = a.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var tmp = a[i]; a[i] = a[j]; a[j] = tmp;
+    }
+    return a;
+  }
+  function colorHex(cid) {
+    for (var i = 0; i < COLORS.length; i++) if (COLORS[i].id === cid) return COLORS[i].hex;
+    return "#94a3b8";
+  }
+  function colorText(cid) {
+    for (var i = 0; i < COLORS.length; i++) if (COLORS[i].id === cid) return COLORS[i].text;
+    return "#fff";
+  }
+  function formatBundle(bundle) {
+    var parts = [];
+    for (var i = 0; i < RESOURCES.length; i++) {
+      var r = RESOURCES[i], q = bundle[r] || 0;
+      if (q > 0) parts.push(RES_META[r].icon + "×" + q);
+    }
+    return parts.length ? parts.join(" ") : "—";
+  }
+
+  /* ---------- Global Error Banner & Toast ---------- */
+  function showError(msg) {
+    var b = $("errorBanner"), t = $("errorText");
+    if (b && t) { t.textContent = String(msg || "Unexpected error"); b.classList.remove("hidden"); }
+  }
+  window.onerror = function (msg, src, line) {
+    showError("Error: " + msg + (line ? " (line " + line + ")" : ""));
+    return false;
+  };
+  window.onunhandledrejection = function (ev) {
+    showError("Async error: " + (ev && ev.reason ? ev.reason : "Unknown"));
+  };
+
+  var toastTimer = null;
+  function showToast(msg) {
+    var el = $("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2600);
+  }
+
+  /* ---------- Board Generation (19 Hexes, 54 Vertices, 72 Edges, 9 Ports) ---------- */
+  var AXIAL_COORDS = [
+    [0,-2],[1,-2],[2,-2],
+    [-1,-1],[0,-1],[1,-1],[2,-1],
+    [-2,0],[-1,0],[0,0],[1,0],[2,0],
+    [-2,1],[-1,1],[0,1],[1,1],
+    [-2,2],[-1,2],[0,2]
+  ];
+  var TERRAIN_POOL = [
+    "wood","wood","wood","wood",
+    "sheep","sheep","sheep","sheep",
+    "wheat","wheat","wheat","wheat",
+    "brick","brick","brick",
+    "ore","ore","ore",
+    "desert"
+  ];
+  var NUMBER_POOL = [2,3,3,4,4,5,5,6,6,8,8,9,9,10,10,11,11,12];
+  var PORT_TYPES = ["3:1","3:1","3:1","3:1","wood","brick","sheep","wheat","ore"];
+
+  function hexCenter(q, r) {
+    var x = CX + HEX_R * Math.sqrt(3) * (q + r / 2);
+    var y = CY + HEX_R * 1.5 * r;
+    return { x: x, y: y };
+  }
+  function hexCorners(cx, cy, radius) {
+    var pts = [];
+    for (var i = 0; i < 6; i++) {
+      var ang = (Math.PI / 180) * (60 * i - 30);
+      pts.push({ x: cx + radius * Math.cos(ang), y: cy + radius * Math.sin(ang) });
+    }
+    return pts;
+  }
+
+  function generateBoard() {
+    var terrains = shuffle(TERRAIN_POOL);
+    var hexes = [];
+    var desertIdx = 0;
+    for (var i = 0; i < AXIAL_COORDS.length; i++) {
+      var q = AXIAL_COORDS[i][0], r = AXIAL_COORDS[i][1];
+      var c = hexCenter(q, r);
+      var t = terrains[i];
+      if (t === "desert") desertIdx = i;
+      hexes.push({ id: i, q: q, r: r, x: c.x, y: c.y, terrain: t, number: null, vertices: [] });
+    }
+
+    // Assign numbers with zero adjacent 6/8
+    function areHexesAdj(a, b) {
+      var dq = a.q - b.q, dr = a.r - b.r;
+      return (Math.abs(dq) <= 1 && Math.abs(dr) <= 1 && Math.abs(dq + dr) <= 1 && (dq !== 0 || dr !== 0));
+    }
+    var nums = NUMBER_POOL.slice();
+    for (var attempt = 0; attempt < 250; attempt++) {
+      nums = shuffle(NUMBER_POOL);
+      var ni = 0, ok = true;
+      for (var h = 0; h < hexes.length; h++) {
+        hexes[h].number = hexes[h].terrain === "desert" ? null : nums[ni++];
+      }
+      for (var a = 0; a < hexes.length && ok; a++) {
+        if (hexes[a].number === 6 || hexes[a].number === 8) {
+          for (var b = a + 1; b < hexes.length; b++) {
+            if ((hexes[b].number === 6 || hexes[b].number === 8) && areHexesAdj(hexes[a], hexes[b])) {
+              ok = false; break;
+            }
+          }
+        }
+      }
+      if (ok) break;
+    }
+
+    // Build 54 unique vertices & 72 unique edges
+    var vertices = [];
+    var vMap = {};
+    function getVertex(x, y) {
+      var key = Math.round(x * 2) + "," + Math.round(y * 2);
+      if (vMap[key] !== undefined) return vMap[key];
+      var id = vertices.length;
+      vMap[key] = id;
+      vertices.push({ id: id, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, hexes: [], adjVertices: [], edges: [], owner: null, building: null, port: null });
+      return id;
+    }
+    var edges = [];
+    var eMap = {};
+    function getEdge(v1, v2) {
+      var a = Math.min(v1, v2), b = Math.max(v1, v2);
+      var key = a + "-" + b;
+      if (eMap[key] !== undefined) return eMap[key];
+      var id = edges.length;
+      eMap[key] = id;
+      edges.push({ id: id, v1: a, v2: b, owner: null, hexCount: 0 });
+      vertices[a].adjVertices.push(b);
+      vertices[b].adjVertices.push(a);
+      vertices[a].edges.push(id);
+      vertices[b].edges.push(id);
+      return id;
+    }
+
+    for (var hi = 0; hi < hexes.length; hi++) {
+      var corners = hexCorners(hexes[hi].x, hexes[hi].y, HEX_R);
+      var hv = [];
+      for (var ci = 0; ci < 6; ci++) {
+        var vid = getVertex(corners[ci].x, corners[ci].y);
+        hv.push(vid);
+        if (vertices[vid].hexes.indexOf(hi) === -1) vertices[vid].hexes.push(hi);
+      }
+      hexes[hi].vertices = hv;
+      for (var ei = 0; ei < 6; ei++) {
+        var eid = getEdge(hv[ei], hv[(ei + 1) % 6]);
+        edges[eid].hexCount++;
+      }
+    }
+
+    // Build 9 evenly spaced coastal ports around perimeter edges
+    var coastEdges = [];
+    for (var k = 0; k < edges.length; k++) {
+      if (edges[k].hexCount === 1) {
+        var va = vertices[edges[k].v1], vb = vertices[edges[k].v2];
+        var mx = (va.x + vb.x) / 2, my = (va.y + vb.y) / 2;
+        var ang = Math.atan2(my - CY, mx - CX);
+        coastEdges.push({ edge: edges[k], mx: mx, my: my, ang: ang });
+      }
+    }
+    coastEdges.sort(function (a, b) { return a.ang - b.ang; });
+    var portPool = shuffle(PORT_TYPES);
+    var ports = [];
+    var step = coastEdges.length / 9;
+    for (var p = 0; p < 9; p++) {
+      var ce = coastEdges[Math.floor(p * step) % coastEdges.length];
+      var dx = ce.mx - CX, dy = ce.my - CY;
+      var len = Math.hypot(dx, dy) || 1;
+      var px = ce.mx + (dx / len) * 26;
+      var py = ce.my + (dy / len) * 26;
+      var ptype = portPool[p];
+      ports.push({ id: p, type: ptype, v1: ce.edge.v1, v2: ce.edge.v2, x: Math.round(px * 10) / 10, y: Math.round(py * 10) / 10 });
+      vertices[ce.edge.v1].port = ptype;
+      vertices[ce.edge.v2].port = ptype;
+    }
+
+    return { hexes: hexes, vertices: vertices, edges: edges, ports: ports, robberHex: desertIdx };
+  }
+
+  function buildDevDeck() {
+    var d = [];
+    for (var i = 0; i < 14; i++) d.push("knight");
+    for (var j = 0; j < 5; j++) d.push("vp");
+    for (var k = 0; k < 2; k++) { d.push("road_building"); d.push("year_of_plenty"); d.push("monopoly"); }
+    return shuffle(d);
+  }
+
+  /* ---------- App State & Normalization ---------- */
+  var setupConfig = {
+    count: 4,
+    skipPasswords: true,
+    players: [
+      { name: "Player 1", color: "red", pin: "" },
+      { name: "Player 2", color: "blue", pin: "" },
+      { name: "Player 3", color: "white", pin: "" },
+      { name: "Player 4", color: "orange", pin: "" }
+    ]
+  };
+
+  var state = null;
+  var ui = {
+    drawerPlayerId: null,
+    unlockedPlayerId: null,
+    buildMode: null,        // null | 'road' | 'settlement' | 'city'
+    isRolling: false,
+    glowNumber: null,
+    robberHop: false,
+    tradeMode: null,        // null | 'create' | 'counter'
+    tradeGive: emptyHand(),
+    tradeWant: emptyHand()
+  };
+
+
+  /* ---------- 100% Offline WebRTC Peer-to-Peer Live Sync ---------- */
+  var rtc = {
+    role: "host",          // 'host' | 'viewer'
+    peers: [],             // Host: [{ id, pc, dc, status }]
+    pendingPc: null,       // Host: RTCPeerConnection awaiting answer
+    pendingDc: null,
+    pendingOfferCode: "",
+    viewerPc: null,        // Viewer: RTCPeerConnection
+    viewerDc: null,
+    viewerAnswerCode: "",
+    viewerConnected: false,
+    nextPeerId: 1
+  };
+
+  function encodeSdp(desc) {
+    return btoa(unescape(encodeURIComponent(JSON.stringify({ t: desc.type, s: desc.sdp }))));
+  }
+  function decodeSdp(code) {
+    var obj = JSON.parse(decodeURIComponent(escape(atob(code.trim()))));
+    if (!obj || !obj.t || !obj.s) throw new Error("Invalid WebRTC code");
+    return new RTCSessionDescription({ type: obj.t, sdp: obj.s });
+  }
+  function waitIceComplete(pc) {
+    return new Promise(function (resolve) {
+      if (pc.iceGatheringState === "complete") { resolve(); return; }
+      var done = false;
+      function finish() { if (!done) { done = true; resolve(); } }
+      pc.addEventListener("icegatheringstatechange", function () {
+        if (pc.iceGatheringState === "complete") finish();
+      });
+      setTimeout(finish, 1800);
+    });
+  }
+
+  function activeViewerCount() {
+    var c = 0;
+    for (var i = 0; i < rtc.peers.length; i++) {
+      if (rtc.peers[i].dc && rtc.peers[i].dc.readyState === "open") c++;
+    }
+    return c;
+  }
+
+  function broadcastStateToPeers() {
+    if (rtc.role !== "host" || !state) return;
+    var payload = JSON.stringify({ type: "STATE_SYNC", state: state });
+    for (var i = 0; i < rtc.peers.length; i++) {
+      var p = rtc.peers[i];
+      if (p.dc && p.dc.readyState === "open") {
+        try { p.dc.send(payload); } catch (e) {}
+      }
+    }
+  }
+
+  function hostCreateOffer() {
+    if (typeof RTCPeerConnection === "undefined") {
+      showToast("WebRTC is not supported in this browser.");
+      return;
+    }
+    if (rtc.pendingPc) { try { rtc.pendingPc.close(); } catch (e) {} }
+    var pc = new RTCPeerConnection({ iceServers: [] });
+    var dc = pc.createDataChannel("catan-sync", { ordered: true });
+    rtc.pendingPc = pc;
+    rtc.pendingDc = dc;
+    rtc.pendingOfferCode = "Generating invite code…";
+    renderSyncModal();
+
+    var pid = rtc.nextPeerId++;
+    dc.onopen = function () {
+      rtc.peers.push({ id: pid, pc: pc, dc: dc, status: "connected" });
+      if (rtc.pendingPc === pc) { rtc.pendingPc = null; rtc.pendingDc = null; rtc.pendingOfferCode = ""; }
+      broadcastStateToPeers();
+      showToast("Viewer #" + pid + " connected!");
+      renderSyncButton();
+      if (!$("modalBackdrop").classList.contains("hidden")) renderSyncModal();
+    };
+    dc.onclose = function () {
+      rtc.peers = rtc.peers.filter(function (x) { return x.id !== pid; });
+      renderSyncButton();
+      if (!$("modalBackdrop").classList.contains("hidden")) renderSyncModal();
+    };
+
+    pc.createOffer().then(function (offer) {
+      return pc.setLocalDescription(offer);
+    }).then(function () {
+      return waitIceComplete(pc);
+    }).then(function () {
+      rtc.pendingOfferCode = encodeSdp(pc.localDescription);
+      renderSyncModal();
+    }).catch(function (err) {
+      showToast("Offer error: " + err.message);
+    });
+  }
+
+  function hostAcceptAnswer(answerCode) {
+    if (!rtc.pendingPc) { showToast("Generate an Invite Code first."); return; }
+    try {
+      var desc = decodeSdp(answerCode);
+      rtc.pendingPc.setRemoteDescription(desc).then(function () {
+        showToast("Connecting to viewer…");
+      }).catch(function (err) {
+        showToast("Invalid Join Code: " + err.message);
+      });
+    } catch (e) {
+      showToast("Invalid Join Code format.");
+    }
+  }
+
+  function viewerAcceptOffer(offerCode) {
+    if (typeof RTCPeerConnection === "undefined") {
+      showToast("WebRTC is not supported in this browser.");
+      return;
+    }
+    if (rtc.viewerPc) { try { rtc.viewerPc.close(); } catch (e) {} }
+    var pc = new RTCPeerConnection({ iceServers: [] });
+    rtc.viewerPc = pc;
+    rtc.viewerAnswerCode = "Generating join code…";
+    rtc.viewerConnected = false;
+    renderSyncModal();
+
+    pc.ondatachannel = function (ev) {
+      var dc = ev.channel;
+      rtc.viewerDc = dc;
+      dc.onopen = function () {
+        rtc.role = "viewer";
+        rtc.viewerConnected = true;
+        rtc.viewerAnswerCode = "";
+        showToast("Connected to Host! Live syncing…");
+        closeModal();
+        renderAll();
+      };
+      dc.onmessage = function (msgEv) {
+        try {
+          var msg = JSON.parse(msgEv.data);
+          if (msg && msg.type === "STATE_SYNC" && msg.state) {
+            state = normalizeState(msg.state);
+            renderAll();
+          }
+        } catch (e) {}
+      };
+      dc.onclose = function () {
+        rtc.viewerConnected = false;
+        showToast("Disconnected from Host.");
+        renderSyncButton();
+      };
+    };
+
+    try {
+      var offerDesc = decodeSdp(offerCode);
+      pc.setRemoteDescription(offerDesc).then(function () {
+        return pc.createAnswer();
+      }).then(function (ans) {
+        return pc.setLocalDescription(ans);
+      }).then(function () {
+        return waitIceComplete(pc);
+      }).then(function () {
+        rtc.viewerAnswerCode = encodeSdp(pc.localDescription);
+        renderSyncModal();
+      }).catch(function (err) {
+        showToast("Join error: " + err.message);
+      });
+    } catch (e) {
+      showToast("Invalid Invite Code format.");
+    }
+  }
+
+  function disconnectViewerMode() {
+    if (rtc.viewerPc) { try { rtc.viewerPc.close(); } catch (e) {} }
+    rtc.viewerPc = null;
+    rtc.viewerDc = null;
+    rtc.viewerConnected = false;
+    rtc.role = "host";
+    showToast("Exited Viewer Mode.");
+    closeModal();
+    renderAll();
+  }
+
+  function renderSyncButton() {
+    var btn = $("syncBtn");
+    if (!btn) return;
+    if (rtc.role === "viewer") {
+      btn.className = "sync-btn viewer";
+      btn.textContent = rtc.viewerConnected ? "👁 Live" : "👁 Offline";
+    } else {
+      var n = activeViewerCount();
+      btn.className = "sync-btn" + (n > 0 ? " live" : "");
+      btn.textContent = n > 0 ? ("📡 " + n + " Live") : "📡 Sync";
+    }
+  }
+
+  function renderSyncModal() {
+    var html = '<h3 class="modal-title">📡 Live Peer Sync (WebRTC)</h3>';
+    if (rtc.role === "viewer" && rtc.viewerConnected) {
+      html += '<div class="notice-box" style="margin-bottom:12px;">You are connected as a <strong>Live Viewer</strong>. All board, dice, robber, and scoreboard updates from the Host appear automatically.</div>';
+      html += '<button type="button" id="exitViewerBtn" class="btn-danger" style="width:100%; margin-bottom:8px;">Disconnect Viewer</button>';
+      html += '<button type="button" id="closeModalBtn" class="btn-ghost" style="width:100%;">Close</button>';
+      openModal(html);
+      return;
+    }
+
+    var n = activeViewerCount();
+    html += '<p style="margin:0 0 10px; font-size:12px; color:var(--muted);">100% offline peer-to-peer sync. Works over Wi-Fi or a phone hotspot with zero internet.</p>';
+
+    if (state) {
+      html += '<div class="sync-step">';
+      html += '<div class="sync-step-title">HOST: Share This Board (' + n + ' viewer' + (n === 1 ? '' : 's') + ' connected)</div>';
+      if (n > 0) {
+        html += '<div style="margin-bottom:8px; display:flex; gap:5px; flex-wrap:wrap;">' +
+          rtc.peers.map(function (p) { return '<span class="peer-pill">● Viewer #' + p.id + '</span>'; }).join("") + '</div>';
+      }
+      html += '<button type="button" id="hostGenOfferBtn" class="btn-primary" style="width:100%; margin-bottom:8px;">+ Generate Viewer Invite Code</button>';
+      if (rtc.pendingOfferCode) {
+        html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">1. Copy &amp; send this Invite Code to the viewer:</div>';
+        html += '<textarea id="hostOfferBox" class="sync-textarea" readonly>' + esc(rtc.pendingOfferCode) + '</textarea>';
+        html += '<button type="button" id="copyOfferBtn" class="btn-ghost" style="width:100%; margin:6px 0 10px; font-size:12px;">Copy Invite Code</button>';
+        html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">2. Paste the viewer\'s Join Code back here:</div>';
+        html += '<textarea id="hostAnswerInput" class="sync-textarea" placeholder="Paste viewer Join Code here…"></textarea>';
+        html += '<button type="button" id="hostConnectBtn" class="btn-emerald" style="width:100%; margin-top:6px;">Connect Viewer</button>';
+      }
+      html += '</div>';
+    }
+
+    html += '<div class="sync-step">';
+    html += '<div class="sync-step-title">VIEWER: Join a Host\'s Board</div>';
+    html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">1. Paste the Host\'s Invite Code:</div>';
+    html += '<textarea id="viewerOfferInput" class="sync-textarea" placeholder="Paste Host Invite Code here…"></textarea>';
+    html += '<button type="button" id="viewerGenAnswerBtn" class="btn-gold" style="width:100%; margin-top:6px;">Generate Join Code</button>';
+    if (rtc.viewerAnswerCode) {
+      html += '<div style="font-size:11px; color:var(--muted); margin:8px 0 4px;">2. Copy &amp; send this Join Code back to the Host:</div>';
+      html += '<textarea id="viewerAnswerBox" class="sync-textarea" readonly>' + esc(rtc.viewerAnswerCode) + '</textarea>';
+      html += '<button type="button" id="copyAnswerBtn" class="btn-emerald" style="width:100%; margin-top:6px;">Copy Join Code</button>';
+    }
+    html += '</div>';
+
+    html += '<button type="button" id="closeModalBtn" class="btn-ghost" style="width:100%;">Close</button>';
+    openModal(html);
+  }
+
+  function saveState() {
+    if (!state) return;
+    if (rtc.role === "host") {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+      broadcastStateToPeers();
+    }
+  }
+
+  function normalizeState(raw) {
+    if (!raw || !raw.board || !Array.isArray(raw.players) || raw.players.length < 2) return null;
+    raw.log = asArr(raw.log);
+    raw.devDeck = asArr(raw.devDeck);
+    raw.discardQueue = asArr(raw.discardQueue);
+    raw.stealTargets = asArr(raw.stealTargets);
+    for (var i = 0; i < raw.players.length; i++) {
+      var p = raw.players[i];
+      p.resources = cloneHand(p.resources);
+      p.devCards = asArr(p.devCards);
+      p.notices = asArr(p.notices);
+    }
+    if (raw.openTrade) {
+      raw.openTrade.give = cloneHand(raw.openTrade.give);
+      raw.openTrade.want = cloneHand(raw.openTrade.want);
+      raw.openTrade.rejectedBy = asArr(raw.openTrade.rejectedBy);
+      raw.openTrade.counters = asArr(raw.openTrade.counters);
+    }
+    return raw;
+  }
+
+  function loadState() {
+    try {
+      var s = localStorage.getItem(STORAGE_KEY);
+      if (!s) return null;
+      return normalizeState(JSON.parse(s));
+    } catch (e) { return null; }
+  }
+
+  function addLog(msg) {
+    if (!state) return;
+    state.log.unshift(msg);
+    if (state.log.length > 60) state.log.length = 60;
+  }
+
+  function activePlayer() { return state.players[state.turnIndex]; }
+  function getPlayer(id) {
+    if (!state || !Array.isArray(state.players)) return null;
+    for (var i = 0; i < state.players.length; i++) if (state.players[i].id === id) return state.players[i];
+    return null;
+  }
+  function playerName(id) {
+    var p = getPlayer(id);
+    return p ? p.name : "Player";
+  }
+
+  function createNewGame(cfg) {
+    var board = generateBoard();
+    var players = [];
+    for (var i = 0; i < cfg.count; i++) {
+      var sp = cfg.players[i];
+      players.push({
+        id: i,
+        name: (sp.name || ("Player " + (i + 1))).trim(),
+        color: sp.color,
+        pin: cfg.skipPasswords ? "" : (sp.pin || ""),
+        resources: emptyHand(),
+        devCards: [],
+        knightsPlayed: 0,
+        roadsLeft: 15,
+        settlementsLeft: 5,
+        citiesLeft: 4,
+        notices: []
+      });
+    }
+    state = {
+      version: 8,
+      skipPasswords: !!cfg.skipPasswords,
+      board: board,
+      players: players,
+      turnIndex: 0,
+      turnNumber: 1,
+      phase: "SETUP_ROUND_1", // SETUP_ROUND_1 | SETUP_ROUND_2 | PRE_ROLL | DISCARD | MOVE_ROBBER | STEAL | MAIN | GAME_OVER
+      setupStep: "SETTLEMENT", // SETTLEMENT | ROAD
+      setupLastVertex: null,
+      lastRoll: null, // { d1, d2, total }
+      devDeck: buildDevDeck(),
+      playedDevThisTurn: false,
+      freeRoadsLeft: 0,
+      longestRoadOwner: null,
+      longestRoadLen: 4,
+      largestArmyOwner: null,
+      largestArmyCount: 2,
+      discardQueue: [], // [{ playerId, needed }]
+      stealTargets: [],
+      openTrade: null,  // { fromId, give, want, rejectedBy: [], counters: [{ fromId, give, want }] }
+      winnerId: null,
+      log: ["Game started — Setup Round 1: " + players[0].name + " places a settlement."]
+    };
+    ui.drawerPlayerId = null;
+    ui.unlockedPlayerId = null;
+    ui.buildMode = null;
+    ui.tradeMode = null;
+    saveState();
+    renderAll();
+  }
+
+  /* ---------- Rules: Victory Points, Longest Road, Largest Army, Ports ---------- */
+  function calcPublicVP(pid) {
+    var vp = 0;
+    var verts = state.board.vertices;
+    for (var i = 0; i < verts.length; i++) {
+      if (verts[i].owner === pid) vp += (verts[i].building === "city" ? 2 : 1);
+    }
+    if (state.longestRoadOwner === pid) vp += 2;
+    if (state.largestArmyOwner === pid) vp += 2;
+    return vp;
+  }
+
+  function calcTotalVP(pid) {
+    var vp = calcPublicVP(pid);
+    var p = getPlayer(pid);
+    if (p) {
+      for (var i = 0; i < p.devCards.length; i++) {
+        if (p.devCards[i].type === "vp") vp += 1;
+      }
+    }
+    return vp;
+  }
+
+  function calcPlayerLongestRoad(pid) {
+    var edges = state.board.edges;
+    var verts = state.board.vertices;
+    var myEdges = [];
+    for (var i = 0; i < edges.length; i++) if (edges[i].owner === pid) myEdges.push(edges[i]);
+    if (!myEdges.length) return 0;
+
+    var adj = {};
+    for (var j = 0; j < myEdges.length; j++) {
+      var e = myEdges[j];
+      if (!adj[e.v1]) adj[e.v1] = [];
+      if (!adj[e.v2]) adj[e.v2] = [];
+      adj[e.v1].push({ to: e.v2, eid: e.id });
+      adj[e.v2].push({ to: e.v1, eid: e.id });
+    }
+    var best = 0;
+    var used = {};
+    function dfs(v, len) {
+      if (len > best) best = len;
+      var list = adj[v] || [];
+      for (var k = 0; k < list.length; k++) {
+        var step = list[k];
+        if (used[step.eid]) continue;
+        // Opponent settlement/city blocks passing through this vertex
+        var blocked = (verts[v].owner !== null && verts[v].owner !== pid && len > 0);
+        if (blocked) continue;
+        used[step.eid] = true;
+        dfs(step.to, len + 1);
+        used[step.eid] = false;
+      }
+    }
+    for (var vk in adj) {
+      if (Object.prototype.hasOwnProperty.call(adj, vk)) dfs(Number(vk), 0);
+    }
+    return best;
+  }
+
+  function updateAwardsAndVictory() {
+    // Longest Road (>= 5)
+    var bestLen = state.longestRoadOwner !== null ? calcPlayerLongestRoad(state.longestRoadOwner) : 4;
+    if (bestLen < 5) { state.longestRoadOwner = null; bestLen = 4; }
+    var topLen = 0, topOwners = [];
+    for (var i = 0; i < state.players.length; i++) {
+      var l = calcPlayerLongestRoad(state.players[i].id);
+      if (l > topLen) { topLen = l; topOwners = [state.players[i].id]; }
+      else if (l === topLen) { topOwners.push(state.players[i].id); }
+    }
+    if (topLen >= 5) {
+      if (state.longestRoadOwner === null) {
+        if (topOwners.length === 1) {
+          state.longestRoadOwner = topOwners[0];
+          addLog(playerName(topOwners[0]) + " claimed Longest Road (" + topLen + ")!");
+        }
+      } else if (topLen > bestLen && topOwners.length === 1 && topOwners[0] !== state.longestRoadOwner) {
+        state.longestRoadOwner = topOwners[0];
+        addLog(playerName(topOwners[0]) + " took Longest Road (" + topLen + ")!");
+      }
+    }
+    state.longestRoadLen = Math.max(4, topLen);
+
+    // Largest Army (>= 3)
+    for (var j = 0; j < state.players.length; j++) {
+      var pl = state.players[j];
+      if (pl.knightsPlayed >= 3 && pl.knightsPlayed > state.largestArmyCount) {
+        state.largestArmyOwner = pl.id;
+        state.largestArmyCount = pl.knightsPlayed;
+        addLog(pl.name + " claimed Largest Army (" + pl.knightsPlayed + " Knights)!");
+      }
+    }
+
+    // Check 10 VP on active player's turn
+    var ap = activePlayer();
+    if (ap && calcTotalVP(ap.id) >= 10 && state.phase !== "GAME_OVER") {
+      state.winnerId = ap.id;
+      state.phase = "GAME_OVER";
+      addLog("🏆 " + ap.name + " wins the game with " + calcTotalVP(ap.id) + " VP!");
+      showVictoryModal();
+    }
+  }
+
+  function getPlayerPortRates(pid) {
+    var rates = { wood: 4, brick: 4, sheep: 4, wheat: 4, ore: 4 };
+    var verts = state.board.vertices;
+    for (var i = 0; i < verts.length; i++) {
+      if (verts[i].owner === pid && verts[i].port) {
+        var pt = verts[i].port;
+        if (pt === "3:1") {
+          for (var r = 0; r < RESOURCES.length; r++) rates[RESOURCES[r]] = Math.min(rates[RESOURCES[r]], 3);
+        } else if (rates[pt]) {
+          rates[pt] = 2;
+        }
+      }
+    }
+    return rates;
+  }
+
+  /* ---------- Board Placement Rules ---------- */
+  function validSettlementVertices(pid, isSetup) {
+    var out = [];
+    var verts = state.board.vertices;
+    var edges = state.board.edges;
+    for (var i = 0; i < verts.length; i++) {
+      var v = verts[i];
+      if (v.owner !== null) continue;
+      // Distance rule: no adjacent occupied vertex
+      var tooClose = false;
+      for (var j = 0; j < v.adjVertices.length; j++) {
+        if (verts[v.adjVertices[j]].owner !== null) { tooClose = true; break; }
+      }
+      if (tooClose) continue;
+      if (!isSetup) {
+        var hasRoad = false;
+        for (var k = 0; k < v.edges.length; k++) {
+          if (edges[v.edges[k]].owner === pid) { hasRoad = true; break; }
+        }
+        if (!hasRoad) continue;
+      }
+      out.push(i);
+    }
+    return out;
+  }
+
+  function validCityVertices(pid) {
+    var out = [];
+    var verts = state.board.vertices;
+    for (var i = 0; i < verts.length; i++) {
+      if (verts[i].owner === pid && verts[i].building === "settlement") out.push(i);
+    }
+    return out;
+  }
+
+  function validRoadEdges(pid, mustTouchVertex) {
+    var out = [];
+    var edges = state.board.edges;
+    var verts = state.board.vertices;
+    for (var i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      if (e.owner !== null) continue;
+      if (mustTouchVertex !== null && mustTouchVertex !== undefined) {
+        if (e.v1 === mustTouchVertex || e.v2 === mustTouchVertex) out.push(i);
+        continue;
+      }
+      var v1 = verts[e.v1], v2 = verts[e.v2];
+      var ok = false;
+      if (v1.owner === pid || v2.owner === pid) ok = true;
+      if (!ok) {
+        // Connected to own road at a vertex not blocked by opponent building
+        var ends = [v1, v2];
+        for (var c = 0; c < 2; c++) {
+          var vv = ends[c];
+          if (vv.owner !== null && vv.owner !== pid) continue;
+          for (var k = 0; k < vv.edges.length; k++) {
+            if (edges[vv.edges[k]].owner === pid) { ok = true; break; }
+          }
+          if (ok) break;
+        }
+      }
+      if (ok) out.push(i);
+    }
+    return out;
+  }
+
+  /* ---------- Actions: Setup, Build, Roll, Discard, Robber, Steal, Turn ---------- */
+  function onVertexClick(vid) {
+    if (!state || state.phase === "GAME_OVER" || rtc.role === "viewer") return;
+    var p = activePlayer();
+    if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") && state.setupStep === "SETTLEMENT") {
+      if (validSettlementVertices(p.id, true).indexOf(vid) === -1) return;
+      state.board.vertices[vid].owner = p.id;
+      state.board.vertices[vid].building = "settlement";
+      p.settlementsLeft--;
+      state.setupLastVertex = vid;
+      state.setupStep = "ROAD";
+      if (state.phase === "SETUP_ROUND_2") {
+        var gained = emptyHand();
+        var adjH = state.board.vertices[vid].hexes;
+        for (var i = 0; i < adjH.length; i++) {
+          var t = state.board.hexes[adjH[i]].terrain;
+          if (RES_META[t]) { p.resources[t]++; gained[t]++; }
+        }
+        var gStr = formatBundle(gained);
+        p.notices.push("Starting resources: " + gStr);
+        addLog(p.name + " placed 2nd settlement & received " + gStr + ".");
+      } else {
+        addLog(p.name + " placed 1st settlement.");
+      }
+      saveState(); renderAll();
+      return;
+    }
+
+    if (state.phase === "MAIN" && ui.buildMode === "settlement") {
+      if (p.settlementsLeft <= 0 || !hasCost(p.resources, BUILD_COSTS.settlement)) return;
+      if (validSettlementVertices(p.id, false).indexOf(vid) === -1) return;
+      deductCost(p.resources, BUILD_COSTS.settlement);
+      state.board.vertices[vid].owner = p.id;
+      state.board.vertices[vid].building = "settlement";
+      p.settlementsLeft--;
+      ui.buildMode = null;
+      validateOpenTradeStillAffordable();
+      addLog(p.name + " built a Settlement.");
+      updateAwardsAndVictory();
+      saveState(); renderAll();
+      return;
+    }
+
+    if (state.phase === "MAIN" && ui.buildMode === "city") {
+      if (p.citiesLeft <= 0 || !hasCost(p.resources, BUILD_COSTS.city)) return;
+      if (validCityVertices(p.id).indexOf(vid) === -1) return;
+      deductCost(p.resources, BUILD_COSTS.city);
+      state.board.vertices[vid].building = "city";
+      p.citiesLeft--;
+      p.settlementsLeft++;
+      ui.buildMode = null;
+      validateOpenTradeStillAffordable();
+      addLog(p.name + " upgraded to a City.");
+      updateAwardsAndVictory();
+      saveState(); renderAll();
+    }
+  }
+
+  function onEdgeClick(eid) {
+    if (!state || state.phase === "GAME_OVER" || rtc.role === "viewer") return;
+    var p = activePlayer();
+    if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") && state.setupStep === "ROAD") {
+      if (validRoadEdges(p.id, state.setupLastVertex).indexOf(eid) === -1) return;
+      state.board.edges[eid].owner = p.id;
+      p.roadsLeft--;
+      state.setupLastVertex = null;
+      state.setupStep = "SETTLEMENT";
+      if (state.phase === "SETUP_ROUND_1") {
+        if (state.turnIndex < state.players.length - 1) {
+          state.turnIndex++;
+        } else {
+          state.phase = "SETUP_ROUND_2";
+        }
+      } else {
+        if (state.turnIndex > 0) {
+          state.turnIndex--;
+        } else {
+          state.phase = "PRE_ROLL";
+          addLog("Setup complete! " + activePlayer().name + " rolls to begin.");
+        }
+      }
+      saveState(); renderAll();
+      return;
+    }
+
+    if (state.phase === "MAIN" && (ui.buildMode === "road" || state.freeRoadsLeft > 0)) {
+      if (p.roadsLeft <= 0) return;
+      var isFree = state.freeRoadsLeft > 0;
+      if (!isFree && !hasCost(p.resources, BUILD_COSTS.road)) return;
+      if (validRoadEdges(p.id, null).indexOf(eid) === -1) return;
+      if (isFree) {
+        state.freeRoadsLeft--;
+      } else {
+        deductCost(p.resources, BUILD_COSTS.road);
+        validateOpenTradeStillAffordable();
+      }
+      state.board.edges[eid].owner = p.id;
+      p.roadsLeft--;
+      if (state.freeRoadsLeft === 0) ui.buildMode = null;
+      addLog(p.name + " built a Road" + (isFree ? " (Road Building)" : "") + ".");
+      updateAwardsAndVictory();
+      saveState(); renderAll();
+    }
+  }
+
+  function triggerDiceRoll() {
+    if (!state || state.phase !== "PRE_ROLL" || ui.isRolling || rtc.role === "viewer") return;
+    ui.isRolling = true;
+    var d1 = Math.floor(Math.random() * 6) + 1;
+    var d2 = Math.floor(Math.random() * 6) + 1;
+    var total = d1 + d2;
+    var ticks = 0;
+    renderMapTurnWidget(Math.floor(Math.random() * 6) + 1, Math.floor(Math.random() * 6) + 1, true, false);
+    var iv = setInterval(function () {
+      ticks++;
+      if (ticks < 8) {
+        renderMapTurnWidget(Math.floor(Math.random() * 6) + 1, Math.floor(Math.random() * 6) + 1, true, false);
+      } else {
+        clearInterval(iv);
+        ui.isRolling = false;
+        state.lastRoll = { d1: d1, d2: d2, total: total };
+        ui.glowNumber = total;
+        resolveRoll(total);
+        renderMapTurnWidget(d1, d2, false, true);
+        setTimeout(function () {
+          ui.glowNumber = null;
+          renderBoard();
+        }, 1250);
+      }
+    }, 70);
+  }
+
+  function resolveRoll(total) {
+    var ap = activePlayer();
+    addLog(ap.name + " rolled " + total + " (" + state.lastRoll.d1 + "+" + state.lastRoll.d2 + ").");
+    if (total === 7) {
+      var queue = [];
+      for (var i = 0; i < state.players.length; i++) {
+        var tc = totalCards(state.players[i].resources);
+        if (tc > 7) queue.push({ playerId: state.players[i].id, needed: Math.floor(tc / 2) });
+      }
+      if (queue.length > 0) {
+        state.discardQueue = queue;
+        state.phase = "DISCARD";
+        showToast("Rolled 7! Players with >7 cards must discard half.");
+      } else {
+        state.phase = "MOVE_ROBBER";
+        showToast("Rolled 7! Move the Robber to block a hex.");
+      }
+    } else {
+      // Produce resources
+      var hexes = state.board.hexes;
+      var verts = state.board.vertices;
+      var producedAny = false;
+      for (var h = 0; h < hexes.length; h++) {
+        if (hexes[h].number !== total || h === state.board.robberHex) continue;
+        var res = hexes[h].terrain;
+        if (!RES_META[res]) continue;
+        for (var vi = 0; vi < hexes[h].vertices.length; vi++) {
+          var v = verts[hexes[h].vertices[vi]];
+          if (v.owner !== null) {
+            var amt = v.building === "city" ? 2 : 1;
+            var owner = getPlayer(v.owner);
+            if (owner) {
+              owner.resources[res] += amt;
+              producedAny = true;
+            }
+          }
+        }
+      }
+      state.phase = "MAIN";
+      showToast(producedAny ? ("Rolled " + total + " — resources distributed!") : ("Rolled " + total + " — no production."));
+    }
+    saveState();
+    renderAll();
+  }
+
+  function onDiscardOne(pid, res) {
+    if (!state || state.phase !== "DISCARD" || rtc.role === "viewer") return;
+    var p = getPlayer(pid);
+    if (!p || (p.resources[res] || 0) <= 0) return;
+    var entryIdx = -1;
+    for (var i = 0; i < state.discardQueue.length; i++) {
+      if (state.discardQueue[i].playerId === pid) { entryIdx = i; break; }
+    }
+    if (entryIdx === -1) return;
+    p.resources[res]--;
+    state.discardQueue[entryIdx].needed--;
+    if (state.discardQueue[entryIdx].needed <= 0) {
+      state.discardQueue.splice(entryIdx, 1);
+      addLog(p.name + " finished discarding.");
+      if (ui.drawerPlayerId === pid) closeDrawer();
+    }
+    if (state.discardQueue.length === 0) {
+      state.phase = "MOVE_ROBBER";
+      showToast("All discards done! Tap a hex to move the Robber.");
+    }
+    saveState(); renderAll();
+  }
+
+  function onHexClick(hid) {
+    if (!state || state.phase !== "MOVE_ROBBER" || rtc.role === "viewer") return;
+    if (hid === state.board.robberHex) { showToast("Robber must move to a different hex."); return; }
+    state.board.robberHex = hid;
+    ui.robberHop = true;
+    var hex = state.board.hexes[hid];
+    var ap = activePlayer();
+    var label = hex.terrain === "desert" ? "Desert" : (RES_META[hex.terrain].name + " (" + hex.number + ")");
+    addLog(ap.name + " moved Robber to " + label + ".");
+
+    // Find stealable adjacent opponents with >= 1 card
+    var targets = [];
+    for (var i = 0; i < hex.vertices.length; i++) {
+      var v = state.board.vertices[hex.vertices[i]];
+      if (v.owner !== null && v.owner !== ap.id && targets.indexOf(v.owner) === -1) {
+        if (totalCards(getPlayer(v.owner).resources) > 0) targets.push(v.owner);
+      }
+    }
+    if (targets.length > 0) {
+      state.stealTargets = targets;
+      state.phase = "STEAL";
+      showToast("Blocked " + label + "! Choose a player to steal from.");
+      saveState(); renderAll();
+      showStealModal();
+    } else {
+      state.stealTargets = [];
+      state.phase = "MAIN";
+      showToast("Blocked " + label + "! No adjacent opponent has cards.");
+      saveState(); renderAll();
+    }
+    setTimeout(function () { ui.robberHop = false; }, 650);
+  }
+
+  function executeSteal(victimId) {
+    if (!state || state.phase !== "STEAL" || rtc.role === "viewer") return;
+    var ap = activePlayer();
+    var victim = getPlayer(victimId);
+    if (!victim) return;
+    var pool = [];
+    for (var i = 0; i < RESOURCES.length; i++) {
+      var r = RESOURCES[i];
+      for (var c = 0; c < (victim.resources[r] || 0); c++) pool.push(r);
+    }
+    if (pool.length > 0) {
+      var stolen = pool[Math.floor(Math.random() * pool.length)];
+      victim.resources[stolen]--;
+      ap.resources[stolen]++;
+      ap.notices.push("You stole 1 " + RES_META[stolen].icon + " " + RES_META[stolen].name + " from " + victim.name + ".");
+      victim.notices.push(ap.name + " stole 1 " + RES_META[stolen].icon + " " + RES_META[stolen].name + " from you.");
+      addLog(ap.name + " stole 1 card from " + victim.name + ".");
+      showToast("Stole 1 card from " + victim.name + "!");
+    }
+    state.stealTargets = [];
+    state.phase = "MAIN";
+    closeModal();
+    saveState(); renderAll();
+  }
+
+  function endTurn() {
+    if (!state || state.phase !== "MAIN" || rtc.role === "viewer") return;
+    if (state.freeRoadsLeft > 0) { showToast("Place your remaining free Road Building road first."); return; }
+    state.openTrade = null;
+    state.playedDevThisTurn = false;
+    state.lastRoll = null;
+    ui.buildMode = null;
+    closeDrawer();
+    state.turnIndex = (state.turnIndex + 1) % state.players.length;
+    state.turnNumber++;
+    state.phase = "PRE_ROLL";
+    addLog("Turn " + state.turnNumber + ": " + activePlayer().name + "'s turn.");
+    saveState(); renderAll();
+  }
+
+  /* ---------- Dev Cards ---------- */
+  function buyDevCard() {
+    if (rtc.role === "viewer") return;
+    var p = activePlayer();
+    if (state.phase !== "MAIN" || !hasCost(p.resources, BUILD_COSTS.dev) || state.devDeck.length === 0) return;
+    deductCost(p.resources, BUILD_COSTS.dev);
+    var type = state.devDeck.pop();
+    p.devCards.push({ id: Date.now() + Math.random(), type: type, boughtTurn: state.turnNumber });
+    validateOpenTradeStillAffordable();
+    p.notices.push("Bought Dev Card: " + DEV_NAMES[type] + ".");
+    addLog(p.name + " bought a Development Card.");
+    updateAwardsAndVictory();
+    saveState(); renderAll();
+  }
+
+  function playDevCard(cardId) {
+    if (rtc.role === "viewer") return;
+    var p = activePlayer();
+    if (state.phase !== "MAIN" && state.phase !== "PRE_ROLL") return;
+    var idx = -1;
+    for (var i = 0; i < p.devCards.length; i++) if (p.devCards[i].id === cardId) { idx = i; break; }
+    if (idx === -1) return;
+    var card = p.devCards[idx];
+    if (card.type === "vp") return;
+    if (state.playedDevThisTurn) { showToast("Only 1 Development Card per turn."); return; }
+    if (card.boughtTurn === state.turnNumber) { showToast("Cannot play a Dev Card on the turn it was bought."); return; }
+    if (card.type !== "knight" && state.phase !== "MAIN") { showToast("Roll dice before playing this card."); return; }
+
+    if (card.type === "knight") {
+      p.devCards.splice(idx, 1);
+      p.knightsPlayed++;
+      state.playedDevThisTurn = true;
+      state.phase = "MOVE_ROBBER";
+      closeDrawer();
+      addLog(p.name + " played a Knight! Move the Robber.");
+      updateAwardsAndVictory();
+      saveState(); renderAll();
+      return;
+    }
+    if (card.type === "road_building") {
+      p.devCards.splice(idx, 1);
+      state.playedDevThisTurn = true;
+      state.freeRoadsLeft = Math.min(2, p.roadsLeft);
+      ui.buildMode = "road";
+      closeDrawer();
+      addLog(p.name + " played Road Building.");
+      showToast("Tap up to " + state.freeRoadsLeft + " edges to place free roads.");
+      saveState(); renderAll();
+      return;
+    }
+    if (card.type === "year_of_plenty") {
+      showDevResourcePicker("Year of Plenty", "Pick 2 resources from the bank:", 2, function (picks) {
+        p.devCards.splice(idx, 1);
+        state.playedDevThisTurn = true;
+        for (var k = 0; k < picks.length; k++) p.resources[picks[k]]++;
+        addLog(p.name + " played Year of Plenty.");
+        showToast("Received 2 resources from bank!");
+        saveState(); renderAll();
+      });
+      return;
+    }
+    if (card.type === "monopoly") {
+      showDevResourcePicker("Monopoly", "Choose 1 resource to take from all opponents:", 1, function (picks) {
+        var r = picks[0];
+        p.devCards.splice(idx, 1);
+        state.playedDevThisTurn = true;
+        var stolenTotal = 0;
+        for (var k = 0; k < state.players.length; k++) {
+          var op = state.players[k];
+          if (op.id === p.id) continue;
+          var amt = op.resources[r] || 0;
+          if (amt > 0) {
+            op.resources[r] = 0;
+            p.resources[r] += amt;
+            stolenTotal += amt;
+            op.notices.push(p.name + " played Monopoly on " + RES_META[r].name + " (took " + amt + ").");
+          }
+        }
+        addLog(p.name + " played Monopoly on " + RES_META[r].name + " (gained " + stolenTotal + ").");
+        showToast("Monopoly gained " + stolenTotal + " " + RES_META[r].name + "!");
+        saveState(); renderAll();
+      });
+    }
+  }
+
+  /* ---------- Turn-Only Open Trade + Counter-Offers + Unified Bank Trade ---------- */
+  function validateOpenTradeStillAffordable() {
+    if (!state.openTrade) return;
+    var creator = getPlayer(state.openTrade.fromId);
+    if (!creator || !hasCost(creator.resources, state.openTrade.give)) {
+      state.openTrade = null;
+      addLog("Open trade offer cancelled (resources changed).");
+    }
+  }
+
+  function hasOverlap(a, b) {
+    for (var i = 0; i < RESOURCES.length; i++) {
+      if ((a[RESOURCES[i]] || 0) > 0 && (b[RESOURCES[i]] || 0) > 0) return true;
+    }
+    return false;
+  }
+
+  function detectBankTrade(pid, give, want) {
+    var rates = getPlayerPortRates(pid);
+    var giveKeys = [], wantKeys = [];
+    for (var i = 0; i < RESOURCES.length; i++) {
+      var r = RESOURCES[i];
+      if ((give[r] || 0) > 0) giveKeys.push(r);
+      if ((want[r] || 0) > 0) wantKeys.push(r);
+    }
+    if (giveKeys.length !== 1 || wantKeys.length !== 1) return null;
+    var g = giveKeys[0], w = wantKeys[0];
+    if (g === w) return null;
+    var rate = rates[g];
+    if (give[g] === rate && want[w] === 1) return { giveRes: g, rate: rate, wantRes: w };
+    return null;
+  }
+
+  function openTradeSheet(mode) {
+    if (rtc.role === "viewer") return;
+    ui.tradeMode = mode; // 'create' or 'counter'
+    if (mode === "counter" && state.openTrade) {
+      // Pre-fill from responder's perspective: responder gives what creator wanted, wants what creator offered
+      var responder = getPlayer(ui.drawerPlayerId);
+      ui.tradeGive = emptyHand();
+      ui.tradeWant = cloneHand(state.openTrade.give);
+      for (var i = 0; i < RESOURCES.length; i++) {
+        var r = RESOURCES[i];
+        ui.tradeGive[r] = Math.min(responder.resources[r] || 0, state.openTrade.want[r] || 0);
+      }
+    } else {
+      ui.tradeGive = emptyHand();
+      ui.tradeWant = emptyHand();
+    }
+    $("tradeSheetBackdrop").classList.add("open");
+    $("tradeSheet").classList.add("open");
+    renderTradeSheet();
+  }
+
+  function closeTradeSheet() {
+    ui.tradeMode = null;
+    $("tradeSheetBackdrop").classList.remove("open");
+    $("tradeSheet").classList.remove("open");
+  }
+
+  function submitOpenTrade() {
+    var ap = activePlayer();
+    if (state.phase !== "MAIN" || ui.drawerPlayerId !== ap.id) return;
+    if (totalCards(ui.tradeGive) < 1 || totalCards(ui.tradeWant) < 1 || hasOverlap(ui.tradeGive, ui.tradeWant)) return;
+    if (!hasCost(ap.resources, ui.tradeGive)) return;
+    state.openTrade = {
+      fromId: ap.id,
+      give: cloneHand(ui.tradeGive),
+      want: cloneHand(ui.tradeWant),
+      rejectedBy: [],
+      counters: []
+    };
+    addLog(ap.name + " offered " + formatBundle(ui.tradeGive) + " for " + formatBundle(ui.tradeWant) + ".");
+    closeTradeSheet();
+    showToast("Open trade posted to table!");
+    saveState(); renderAll();
+  }
+
+  function submitBankTrade() {
+    var ap = activePlayer();
+    if (state.phase !== "MAIN" || ui.drawerPlayerId !== ap.id) return;
+    var bt = detectBankTrade(ap.id, ui.tradeGive, ui.tradeWant);
+    if (!bt || !hasCost(ap.resources, ui.tradeGive)) return;
+    ap.resources[bt.giveRes] -= bt.rate;
+    ap.resources[bt.wantRes] += 1;
+    validateOpenTradeStillAffordable();
+    addLog(ap.name + " traded " + bt.rate + " " + RES_META[bt.giveRes].name + " → 1 " + RES_META[bt.wantRes].name + " with Bank.");
+    closeTradeSheet();
+    showToast("Bank trade complete!");
+    saveState(); renderAll();
+  }
+
+  function acceptOpenTrade(responderId) {
+    if (!state.openTrade || state.phase !== "MAIN" || rtc.role === "viewer") return;
+    var creator = getPlayer(state.openTrade.fromId);
+    var responder = getPlayer(responderId);
+    if (!creator || !responder || creator.id === responder.id) return;
+    if (!hasCost(creator.resources, state.openTrade.give) || !hasCost(responder.resources, state.openTrade.want)) {
+      showToast("Insufficient resources to complete trade.");
+      return;
+    }
+    deductCost(creator.resources, state.openTrade.give);
+    addResources(creator.resources, state.openTrade.want);
+    deductCost(responder.resources, state.openTrade.want);
+    addResources(responder.resources, state.openTrade.give);
+    creator.notices.push(responder.name + " accepted your trade (" + formatBundle(state.openTrade.give) + " ⇄ " + formatBundle(state.openTrade.want) + ").");
+    responder.notices.push("Trade completed with " + creator.name + ".");
+    addLog(responder.name + " accepted " + creator.name + "'s trade!");
+    state.openTrade = null;
+    showToast("Trade completed!");
+    saveState(); renderAll();
+  }
+
+  function rejectOpenTrade(responderId) {
+    if (!state.openTrade || rtc.role === "viewer") return;
+    if (state.openTrade.rejectedBy.indexOf(responderId) === -1) state.openTrade.rejectedBy.push(responderId);
+    state.openTrade.counters = state.openTrade.counters.filter(function (c) { return c.fromId !== responderId; });
+    addLog(playerName(responderId) + " declined the trade.");
+    showToast("Trade declined.");
+    saveState(); renderAll();
+  }
+
+  function submitCounterOffer() {
+    if (!state.openTrade) return;
+    var pid = ui.drawerPlayerId;
+    var p = getPlayer(pid);
+    if (!p || pid === state.openTrade.fromId) return;
+    if (totalCards(ui.tradeGive) < 1 || totalCards(ui.tradeWant) < 1 || hasOverlap(ui.tradeGive, ui.tradeWant)) return;
+    if (!hasCost(p.resources, ui.tradeGive)) return;
+    state.openTrade.rejectedBy = state.openTrade.rejectedBy.filter(function (id) { return id !== pid; });
+    state.openTrade.counters = state.openTrade.counters.filter(function (c) { return c.fromId !== pid; });
+    state.openTrade.counters.push({ fromId: pid, give: cloneHand(ui.tradeGive), want: cloneHand(ui.tradeWant) });
+    addLog(p.name + " sent a restructured deal.");
+    closeTradeSheet();
+    showToast("Restructured deal sent!");
+    saveState(); renderAll();
+  }
+
+  function acceptCounterOffer(counterFromId) {
+    if (!state.openTrade || state.phase !== "MAIN" || rtc.role === "viewer") return;
+    var creator = getPlayer(state.openTrade.fromId);
+    var counter = null;
+    for (var i = 0; i < state.openTrade.counters.length; i++) {
+      if (state.openTrade.counters[i].fromId === counterFromId) { counter = state.openTrade.counters[i]; break; }
+    }
+    var responder = getPlayer(counterFromId);
+    if (!creator || !responder || !counter) return;
+    // counter.give is what responder gives; counter.want is what responder wants from creator
+    if (!hasCost(creator.resources, counter.want) || !hasCost(responder.resources, counter.give)) {
+      showToast("Insufficient resources for this restructured deal.");
+      return;
+    }
+    deductCost(creator.resources, counter.want);
+    addResources(creator.resources, counter.give);
+    deductCost(responder.resources, counter.give);
+    addResources(responder.resources, counter.want);
+    responder.notices.push(creator.name + " accepted your restructured deal!");
+    addLog(creator.name + " accepted " + responder.name + "'s restructured deal!");
+    state.openTrade = null;
+    showToast("Restructured deal completed!");
+    saveState(); renderAll();
+  }
+
+  function declineCounterOffer(counterFromId) {
+    if (!state.openTrade || rtc.role === "viewer") return;
+    state.openTrade.counters = state.openTrade.counters.filter(function (c) { return c.fromId !== counterFromId; });
+    addLog(activePlayer().name + " declined " + playerName(counterFromId) + "'s restructured deal.");
+    saveState(); renderAll();
+  }
+
+  /* ---------- Drawer Open/Close ---------- */
+  function openDrawer(pid) {
+    if (ui.drawerPlayerId !== pid) {
+      ui.unlockedPlayerId = null; // Auto-lock previous player
+    }
+    ui.drawerPlayerId = pid;
+    var p = getPlayer(pid);
+    if (p && (state.skipPasswords || !p.pin)) ui.unlockedPlayerId = pid;
+    $("drawerBackdrop").classList.add("open");
+    $("handDrawer").classList.add("open");
+    renderAll();
+  }
+
+  function closeDrawer() {
+    ui.drawerPlayerId = null;
+    ui.unlockedPlayerId = null;
+    $("drawerBackdrop").classList.remove("open");
+    $("handDrawer").classList.remove("open");
+    renderScoreboard();
+    renderBottomDock();
+  }
+
+  /* ---------- Rendering: Setup Screen ---------- */
+  function renderSetup() {
+    var countBtns = $("countRow").querySelectorAll(".count-btn");
+    for (var i = 0; i < countBtns.length; i++) {
+      var c = Number(countBtns[i].getAttribute("data-count"));
+      countBtns[i].classList.toggle("active", c === setupConfig.count);
+    }
+    $("skipPasswordsChk").checked = setupConfig.skipPasswords;
+    var html = "";
+    for (var p = 0; p < setupConfig.count; p++) {
+      var sp = setupConfig.players[p];
+      html += '<div class="player-setup-row" data-pidx="' + p + '">';
+      html += '<div class="ps-top">';
+      html += '<input type="text" class="ps-name" data-field="name" data-pidx="' + p + '" value="' + esc(sp.name) + '" placeholder="Player ' + (p + 1) + '">';
+      html += '<div class="swatch-row">';
+      for (var ci = 0; ci < COLORS.length; ci++) {
+        var col = COLORS[ci];
+        html += '<button type="button" class="swatch' + (sp.color === col.id ? " selected" : "") + '" style="background:' + col.hex + '" data-action="swatch" data-pidx="' + p + '" data-color="' + col.id + '" aria-label="' + col.id + '"></button>';
+      }
+      html += '</div></div>';
+      if (!setupConfig.skipPasswords) {
+        html += '<div class="ps-pin-row">';
+        html += '<input type="password" class="ps-pin" data-field="pin" data-pidx="' + p + '" value="' + esc(sp.pin) + '" placeholder="Optional PIN / Lock Key">';
+        html += '<button type="button" class="btn-ghost" data-action="togglePin" data-pidx="' + p + '" style="padding:6px 9px; font-size:12px;">Show</button>';
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+    $("playerSetupList").innerHTML = html;
+  }
+
+  /* ---------- Rendering: Top Bar, Scoreboard, Banners, Bottom Dock ---------- */
+  function phaseLabel() {
+    if (state.phase === "SETUP_ROUND_1") return "Setup 1 · " + (state.setupStep === "SETTLEMENT" ? "Settlement" : "Road");
+    if (state.phase === "SETUP_ROUND_2") return "Setup 2 · " + (state.setupStep === "SETTLEMENT" ? "Settlement" : "Road");
+    if (state.phase === "PRE_ROLL") return "Roll Dice";
+    if (state.phase === "DISCARD") return "Discard (>7)";
+    if (state.phase === "MOVE_ROBBER") return "Move Robber";
+    if (state.phase === "STEAL") return "Steal Card";
+    if (state.phase === "MAIN") return ui.buildMode ? ("Place " + ui.buildMode) : "Main Phase";
+    return "Game Over";
+  }
+
+  function renderTopBar() {
+    var ap = activePlayer();
+    $("topTurnDot").style.background = colorHex(ap.color);
+    $("topTurnName").textContent = ap.name + "'s Turn";
+    var pill = $("topPhasePill");
+    pill.textContent = phaseLabel();
+    pill.className = "phase-pill" +
+      (state.phase === "MOVE_ROBBER" || state.phase === "DISCARD" ? " danger" :
+       state.phase === "PRE_ROLL" || state.phase === "GAME_OVER" ? " gold" : "");
+  }
+
+  function renderScoreboard() {
+    var html = "";
+    for (var i = 0; i < state.players.length; i++) {
+      var p = state.players[i];
+      var isTurn = (i === state.turnIndex);
+      var isView = (ui.drawerPlayerId === p.id);
+      var vp = calcPublicVP(p.id);
+      var cards = totalCards(p.resources);
+      var discardNeed = 0;
+      for (var d = 0; d < state.discardQueue.length; d++) {
+        if (state.discardQueue[d].playerId === p.id) discardNeed = state.discardQueue[d].needed;
+      }
+      html += '<div class="sb-card' + (isTurn ? " active-turn" : "") + (isView ? " viewing" : "") + '" data-open-hand="' + p.id + '">';
+      html += '<div class="sb-top">';
+      html += '<div class="sb-name"><span class="turn-dot" style="background:' + colorHex(p.color) + '"></span>' + esc(p.name) + '</div>';
+      html += '<div class="sb-vp">' + vp + ' VP</div></div>';
+      html += '<div class="sb-meta"><span>🃏' + cards + ' · ⚔' + p.knightsPlayed + '</span><span>🏠' + p.settlementsLeft + ' 🏙' + p.citiesLeft + ' 🛣' + p.roadsLeft + '</span></div>';
+      var badges = "";
+      if (state.longestRoadOwner === p.id) badges += '<span class="mini-badge">🛣 LR +2</span>';
+      if (state.largestArmyOwner === p.id) badges += '<span class="mini-badge">⚔ LA +2</span>';
+      if (discardNeed > 0) badges += '<span class="mini-badge red">Discard ' + discardNeed + '</span>';
+      if (badges) html += '<div class="sb-badges">' + badges + '</div>';
+      html += '</div>';
+    }
+    $("scoreboard").innerHTML = html;
+  }
+
+  function renderBanners() {
+    var html = "";
+    if (rtc.role === "viewer") {
+      html += '<div class="ctx-banner viewer-bar"><span>👁 Live Viewer Mode — Mirroring Host Board</span><span>' + (rtc.viewerConnected ? "Connected" : "Reconnecting…") + '</span></div>';
+    }
+    if (state.phase === "MOVE_ROBBER") {
+      html += '<div class="ctx-banner robber"><span>🚨 MOVE ROBBER — Tap any highlighted hex to block it</span></div>';
+    } else if (state.phase === "DISCARD" && state.discardQueue.length > 0) {
+      var names = state.discardQueue.map(function (q) { return playerName(q.playerId) + " (" + q.needed + ")"; }).join(", ");
+      html += '<div class="ctx-banner discard"><span>⚠ Roll 7 Discard: ' + esc(names) + '</span><span>Tap hand below</span></div>';
+    } else if (state.phase === "MAIN" && (ui.buildMode || state.freeRoadsLeft > 0)) {
+      var label = state.freeRoadsLeft > 0 ? ("Road Building: tap " + state.freeRoadsLeft + " edge(s)") : ("Tap highlighted spot to place " + ui.buildMode);
+      html += '<div class="ctx-banner build"><span>🔨 ' + esc(label) + '</span>';
+      if (state.freeRoadsLeft === 0) html += '<button type="button" id="cancelBuildBtn" class="btn-ghost" style="padding:3px 8px; font-size:11px;">Cancel</button>';
+      html += '</div>';
+    }
+
+    if (state.openTrade && state.phase === "MAIN") {
+      var ot = state.openTrade;
+      var creator = getPlayer(ot.fromId);
+      var pills = "";
+      for (var i = 0; i < state.players.length; i++) {
+        var pl = state.players[i];
+        if (pl.id === ot.fromId) continue;
+        var hasCounter = ot.counters.some(function (c) { return c.fromId === pl.id; });
+        var declined = ot.rejectedBy.indexOf(pl.id) !== -1;
+        var cls = hasCounter ? "countered" : (declined ? "declined" : "");
+        var sym = hasCounter ? "⇄" : (declined ? "✕" : "…");
+        pills += '<span class="status-pill ' + cls + '">' + esc(pl.name) + ' ' + sym + '</span>';
+      }
+      html += '<div class="ctx-banner trade">';
+      html += '<div><strong>⇄ ' + esc(creator.name) + ':</strong> Gives ' + formatBundle(ot.give) + ' for ' + formatBundle(ot.want) + '</div>';
+      html += '<div class="trade-pills">' + pills + (rtc.role !== "viewer" ? '<button type="button" id="cancelTradeBannerBtn" class="btn-ghost" style="padding:2px 7px; font-size:11px;">Cancel</button>' : '') + '</div>';
+      html += '</div>';
+    }
+    $("bannerStack").innerHTML = html;
+  }
+
+  function renderBottomDock() {
+    var html = "";
+    for (var i = 0; i < state.players.length; i++) {
+      var p = state.players[i];
+      var isTurn = (i === state.turnIndex);
+      var isOpen = (ui.drawerPlayerId === p.id);
+      var needsAction = false;
+      for (var d = 0; d < state.discardQueue.length; d++) if (state.discardQueue[d].playerId === p.id) needsAction = true;
+      if (state.openTrade && state.openTrade.fromId !== p.id && state.openTrade.rejectedBy.indexOf(p.id) === -1) needsAction = true;
+      if (state.openTrade && state.openTrade.fromId === p.id && state.openTrade.counters.length > 0) needsAction = true;
+      html += '<button type="button" class="dock-pill' + (isTurn ? " active-turn" : "") + (isOpen ? " open" : "") + '" data-open-hand="' + p.id + '">';
+      html += '<span class="turn-dot" style="background:' + colorHex(p.color) + '"></span>';
+      html += '<span class="dn">' + esc(p.name) + '</span>';
+      if (needsAction) html += '<span class="dock-alert"></span>';
+      html += '</button>';
+    }
+    $("bottomDock").innerHTML = html;
+  }
+
+  /* ---------- Rendering: Bottom-Right Map Dice & Turn Action Widget ---------- */
+  function dieSvg(val, cls) {
+    var pips = {
+      1: [[16,16]],
+      2: [[9,9],[23,23]],
+      3: [[9,9],[16,16],[23,23]],
+      4: [[9,9],[23,9],[9,23],[23,23]],
+      5: [[9,9],[23,9],[16,16],[9,23],[23,23]],
+      6: [[9,8],[23,8],[9,16],[23,16],[9,24],[23,24]]
+    }[val] || [[16,16]];
+    var dots = "";
+    for (var i = 0; i < pips.length; i++) {
+      dots += '<circle cx="' + pips[i][0] + '" cy="' + pips[i][1] + '" r="2.7" fill="#0f172a"/>';
+    }
+    return '<svg class="die-svg ' + (cls || "") + '" viewBox="0 0 32 32"><rect x="1.5" y="1.5" width="29" height="29" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>' + dots + '</svg>';
+  }
+
+  function renderMapTurnWidget(d1Override, d2Override, rolling, pop) {
+    var w = $("mapTurnWidget");
+    if (!w || !state) return;
+    if (rtc.role === "viewer") {
+      var vBadge = state.lastRoll ? ('<div class="mini-dice-badge">' + dieSvg(state.lastRoll.d1, "") + dieSvg(state.lastRoll.d2, "") + '<span>' + state.lastRoll.total + '</span></div>') : "";
+      w.innerHTML = vBadge + '<div class="phase-corner-pill">👁 ' + esc(phaseLabel()) + '</div>';
+      return;
+    }
+    if (state.phase === "PRE_ROLL" || rolling) {
+      var d1 = d1Override || 5, d2 = d2Override || 2;
+      var cls = rolling ? "rolling" : (pop ? "pop" : "idle");
+      w.innerHTML =
+        '<button type="button" id="mapRollBtn" class="roll-widget-btn"' + (rolling ? " disabled" : "") + '>' +
+          '<div class="dice-pair">' + dieSvg(d1, cls) + dieSvg(d2, cls) + '</div>' +
+          '<span class="widget-caption">' + (rolling ? "ROLLING…" : "ROLL · Waiting to roll") + '</span>' +
+        '</button>';
+      return;
+    }
+    if (state.phase === "MAIN") {
+      var badge = "";
+      if (state.lastRoll) {
+        badge = '<div class="mini-dice-badge">' + dieSvg(state.lastRoll.d1, pop ? "pop" : "") + dieSvg(state.lastRoll.d2, pop ? "pop" : "") + '<span>' + state.lastRoll.total + '</span></div>';
+      }
+      w.innerHTML = badge +
+        '<button type="button" id="mapEndTurnBtn" class="end-turn-btn">' +
+          '<span class="end-turn-main">End Turn →</span>' +
+          '<span class="end-turn-sub">Waiting to end turn</span>' +
+        '</button>';
+      return;
+    }
+    w.innerHTML = '<div class="phase-corner-pill">' + esc(phaseLabel()) + '</div>';
+  }
+
+  /* ---------- Rendering: SVG Board ---------- */
+  function terrainArt(hex) {
+    var x = hex.x, y = hex.y;
+    if (hex.terrain === "wood") {
+      return '<rect x="'+(x-60)+'" y="'+(y-60)+'" width="120" height="120" fill="#1e5631"/>' +
+        '<polygon points="'+(x-22)+','+(y+18)+' '+(x-10)+','+(y-16)+' '+(x+2)+','+(y+18)+'" fill="#2d7a46"/>' +
+        '<polygon points="'+(x-4)+','+(y+22)+' '+(x+12)+','+(y-20)+' '+(x+28)+','+(y+22)+'" fill="#164024"/>' +
+        '<polygon points="'+(x-34)+','+(y+24)+' '+(x-24)+','+(y-2)+' '+(x-14)+','+(y+24)+'" fill="#164024"/>';
+    }
+    if (hex.terrain === "brick") {
+      return '<rect x="'+(x-60)+'" y="'+(y-60)+'" width="120" height="120" fill="#a44a32"/>' +
+        '<path d="M'+(x-55)+','+(y+25)+' Q'+(x-15)+','+(y-25)+' '+(x+20)+','+(y+12)+' T'+(x+60)+','+(y+18)+' L'+(x+60)+','+(y+60)+' L'+(x-60)+','+(y+60)+' Z" fill="#823522"/>' +
+        '<path d="M'+(x-40)+','+(y-10)+' L'+(x-10)+','+(y-26)+' L'+(x+18)+','+(y-8)+'" fill="none" stroke="#c86b51" stroke-width="4" stroke-linecap="round"/>';
+    }
+    if (hex.terrain === "sheep") {
+      return '<rect x="'+(x-60)+'" y="'+(y-60)+'" width="120" height="120" fill="#7cb342"/>' +
+        '<ellipse cx="'+(x-18)+'" cy="'+(y+24)+'" rx="36" ry="18" fill="#689f38"/>' +
+        '<ellipse cx="'+(x+22)+'" cy="'+(y+26)+'" rx="34" ry="16" fill="#558b2f"/>' +
+        '<circle cx="'+(x-16)+'" cy="'+(y-10)+'" r="6" fill="#f8fafc"/><circle cx="'+(x-10)+'" cy="'+(y-12)+'" r="5" fill="#f8fafc"/>' +
+        '<circle cx="'+(x+18)+'" cy="'+(y-6)+'" r="5.5" fill="#f8fafc"/><circle cx="'+(x+24)+'" cy="'+(y-8)+'" r="4.5" fill="#f8fafc"/>';
+    }
+    if (hex.terrain === "wheat") {
+      return '<rect x="'+(x-60)+'" y="'+(y-60)+'" width="120" height="120" fill="#d4a017"/>' +
+        '<path d="M'+(x-55)+','+(y+12)+' Q'+(x)+','+(y-8)+' '+(x+55)+','+(y+12)+'" fill="none" stroke="#f4c430" stroke-width="7"/>' +
+        '<path d="M'+(x-55)+','+(y+26)+' Q'+(x)+','+(y+6)+' '+(x+55)+','+(y+26)+'" fill="none" stroke="#b8860b" stroke-width="6"/>' +
+        '<path d="M'+(x-55)+','+(y-6)+' Q'+(x)+','+(y-24)+' '+(x+55)+','+(y-6)+'" fill="none" stroke="#f7d358" stroke-width="5"/>';
+    }
+    if (hex.terrain === "ore") {
+      return '<rect x="'+(x-60)+'" y="'+(y-60)+'" width="120" height="120" fill="#546373"/>' +
+        '<polygon points="'+(x-40)+','+(y+30)+' '+(x-10)+','+(y-24)+' '+(x+22)+','+(y+30)+'" fill="#3e4b59"/>' +
+        '<polygon points="'+(x-2)+','+(y+30)+' '+(x+24)+','+(y-16)+' '+(x+48)+','+(y+30)+'" fill="#465463"/>' +
+        '<polygon points="'+(x-18)+','+(y-10)+' '+(x-10)+','+(y-24)+' '+(x-2)+','+(y-10)+'" fill="#cbd5e1"/>';
+    }
+    // Desert
+    return '<rect x="'+(x-60)+'" y="'+(y-60)+'" width="120" height="120" fill="#d9b982"/>' +
+      '<path d="M'+(x-55)+','+(y+14)+' Q'+(x-15)+','+(y-10)+' '+(x+20)+','+(y+14)+' T'+(x+55)+','+(y+10)+' L'+(x+55)+','+(y+60)+' L'+(x-55)+','+(y+60)+' Z" fill="#c59f63"/>';
+  }
+
+  function renderBoard() {
+    var svg = $("boardSvg");
+    if (!svg || !state) return;
+    var b = state.board;
+    var p = activePlayer();
+    var defs = "<defs>";
+    var hexLayer = "";
+    var portLayer = "";
+    var edgeLayer = "";
+    var vertexLayer = "";
+
+    // Hexes
+    for (var i = 0; i < b.hexes.length; i++) {
+      var h = b.hexes[i];
+      var corners = hexCorners(h.x, h.y, HEX_R);
+      var pts = corners.map(function (c) { return c.x.toFixed(1) + "," + c.y.toFixed(1); }).join(" ");
+      defs += '<clipPath id="hc-' + i + '"><polygon points="' + pts + '"/></clipPath>';
+      var isRobber = (i === b.robberHex);
+      var isRobberTarget = (rtc.role !== "viewer" && state.phase === "MOVE_ROBBER" && !isRobber);
+
+      hexLayer += '<g class="' + (isRobberTarget ? "hex-target" : "") + '" data-hex="' + i + '">';
+      hexLayer += '<g clip-path="url(#hc-' + i + ')">' + terrainArt(h) + '</g>';
+      if (isRobber) {
+        hexLayer += '<polygon points="' + pts + '" fill="rgba(127, 29, 29, 0.42)"/>';
+        hexLayer += '<polygon points="' + pts + '" class="blocked-border"/>';
+      } else {
+        hexLayer += '<polygon points="' + pts + '" fill="none" stroke="#0d1b2a" stroke-width="2.5" class="hex-outline"/>';
+      }
+      if (isRobberTarget) {
+        hexLayer += '<circle cx="' + h.x + '" cy="' + h.y + '" r="22" fill="none" stroke="#fbbf24" stroke-width="2" stroke-dasharray="4 3"/>';
+      }
+      if (h.number !== null) {
+        var isHot = (h.number === 6 || h.number === 8);
+        var glowCls = (ui.glowNumber === h.number) ? (isRobber ? "token-glow-red" : "token-glow-gold") : "";
+        hexLayer += '<circle cx="' + h.x + '" cy="' + h.y + '" r="17" fill="#f8fafc" stroke="#1e293b" stroke-width="2" class="' + glowCls + '"/>';
+        hexLayer += '<text x="' + h.x + '" y="' + (h.y + 5) + '" text-anchor="middle" font-size="14.5" font-weight="800" fill="' + (isHot ? "#dc2626" : "#0f172a") + '">' + h.number + '</text>';
+        if (isRobber) {
+          hexLayer += '<line x1="' + (h.x - 13) + '" y1="' + (h.y - 13) + '" x2="' + (h.x + 13) + '" y2="' + (h.y + 13) + '" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/>';
+          hexLayer += '<rect x="' + (h.x - 26) + '" y="' + (h.y + 20) + '" width="52" height="14" rx="4" fill="#b91c1c"/>';
+          hexLayer += '<text x="' + h.x + '" y="' + (h.y + 30) + '" text-anchor="middle" font-size="8.5" font-weight="800" fill="#fff">BLOCKED</text>';
+        }
+      }
+      hexLayer += '</g>';
+    }
+    defs += "</defs>";
+
+    // Coastal Ports
+    for (var pi = 0; pi < b.ports.length; pi++) {
+      var pt = b.ports[pi];
+      var v1 = b.vertices[pt.v1], v2 = b.vertices[pt.v2];
+      var lbl = pt.type === "3:1" ? "3:1" : ("2:1 " + RES_META[pt.type].icon);
+      portLayer += '<line x1="' + pt.x + '" y1="' + pt.y + '" x2="' + v1.x + '" y2="' + v1.y + '" stroke="rgba(226,232,240,0.45)" stroke-width="2" stroke-dasharray="3 2"/>';
+      portLayer += '<line x1="' + pt.x + '" y1="' + pt.y + '" x2="' + v2.x + '" y2="' + v2.y + '" stroke="rgba(226,232,240,0.45)" stroke-width="2" stroke-dasharray="3 2"/>';
+      portLayer += '<rect x="' + (pt.x - 20) + '" y="' + (pt.y - 11) + '" width="40" height="22" rx="11" fill="#0f2942" stroke="#94a3b8" stroke-width="1.3"/>';
+      portLayer += '<text x="' + pt.x + '" y="' + (pt.y + 4) + '" text-anchor="middle" font-size="10" font-weight="800" fill="#f8fafc">' + lbl + '</text>';
+    }
+
+    // Valid Placement Highlights (Host only)
+    var validE = [];
+    var validV = [];
+    if (rtc.role !== "viewer") {
+    if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") && state.setupStep === "ROAD") {
+      validE = validRoadEdges(p.id, state.setupLastVertex);
+    } else if (state.phase === "MAIN" && (ui.buildMode === "road" || state.freeRoadsLeft > 0)) {
+      validE = validRoadEdges(p.id, null);
+    }
+    if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") && state.setupStep === "SETTLEMENT") {
+      validV = validSettlementVertices(p.id, true);
+    } else if (state.phase === "MAIN" && ui.buildMode === "settlement") {
+      validV = validSettlementVertices(p.id, false);
+    } else if (state.phase === "MAIN" && ui.buildMode === "city") {
+      validV = validCityVertices(p.id);
+    }
+    }
+
+    // Edges (Roads + Targets)
+    for (var ei = 0; ei < b.edges.length; ei++) {
+      var e = b.edges[ei];
+      var ev1 = b.vertices[e.v1], ev2 = b.vertices[e.v2];
+      if (e.owner !== null) {
+        var col = colorHex(getPlayer(e.owner).color);
+        edgeLayer += '<line x1="' + ev1.x + '" y1="' + ev1.y + '" x2="' + ev2.x + '" y2="' + ev2.y + '" stroke="#0b1622" stroke-width="9" stroke-linecap="round"/>';
+        edgeLayer += '<line x1="' + ev1.x + '" y1="' + ev1.y + '" x2="' + ev2.x + '" y2="' + ev2.y + '" stroke="' + col + '" stroke-width="5.5" stroke-linecap="round"/>';
+      } else if (validE.indexOf(ei) !== -1) {
+        edgeLayer += '<line class="edge-hit edge-pulse" data-edge="' + ei + '" x1="' + ev1.x + '" y1="' + ev1.y + '" x2="' + ev2.x + '" y2="' + ev2.y + '" stroke="#34d399" stroke-width="8" stroke-linecap="round"/>';
+        edgeLayer += '<line class="edge-hit" data-edge="' + ei + '" x1="' + ev1.x + '" y1="' + ev1.y + '" x2="' + ev2.x + '" y2="' + ev2.y + '" stroke="transparent" stroke-width="18"/>';
+      }
+    }
+
+    // Vertices (Settlements, Cities, Targets)
+    for (var vi = 0; vi < b.vertices.length; vi++) {
+      var v = b.vertices[vi];
+      var isTarget = validV.indexOf(vi) !== -1;
+      if (v.owner !== null) {
+        var vc = colorHex(getPlayer(v.owner).color);
+        if (v.building === "city") {
+          vertexLayer += '<rect x="' + (v.x - 10) + '" y="' + (v.y - 10) + '" width="20" height="20" rx="3" fill="' + vc + '" stroke="#0b1622" stroke-width="2.5"/>';
+          vertexLayer += '<circle cx="' + v.x + '" cy="' + v.y + '" r="3.5" fill="' + colorText(getPlayer(v.owner).color) + '"/>';
+        } else {
+          vertexLayer += '<polygon points="' + v.x + ',' + (v.y - 11) + ' ' + (v.x + 10) + ',' + (v.y - 2) + ' ' + (v.x + 8) + ',' + (v.y + 9) + ' ' + (v.x - 8) + ',' + (v.y + 9) + ' ' + (v.x - 10) + ',' + (v.y - 2) + '" fill="' + vc + '" stroke="#0b1622" stroke-width="2.3"/>';
+        }
+        if (isTarget) {
+          vertexLayer += '<circle class="vertex-hit vertex-pulse" data-vertex="' + vi + '" cx="' + v.x + '" cy="' + v.y + '" r="15" fill="rgba(52,211,153,0.28)" stroke="#34d399" stroke-width="3"/>';
+        }
+      } else if (isTarget) {
+        vertexLayer += '<circle class="vertex-hit vertex-pulse" data-vertex="' + vi + '" cx="' + v.x + '" cy="' + v.y + '" r="10" fill="#10b981" stroke="#fff" stroke-width="2.2"/>';
+        vertexLayer += '<circle class="vertex-hit" data-vertex="' + vi + '" cx="' + v.x + '" cy="' + v.y + '" r="17" fill="transparent"/>';
+      }
+    }
+
+    // Animated Robber Pawn
+    var rh = b.hexes[b.robberHex];
+    var rx = rh.x, ry = rh.y - 4;
+    var robberLayer =
+      '<g id="robberToken" class="' + (ui.robberHop ? "hopping" : "") + '" style="transform:translate(' + rx + 'px,' + ry + 'px)">' +
+        '<circle class="shockwave ' + (ui.robberHop ? "boom" : "") + '" cx="0" cy="4" r="12"/>' +
+        '<circle class="robber-aura" cx="0" cy="2" r="22" fill="rgba(239,68,68,0.45)"/>' +
+        '<g class="robber-inner">' +
+          '<path d="M-11,16 C-11,4 -6,-1 0,-1 C6,-1 11,4 11,16 Z" fill="#111827" stroke="#f8fafc" stroke-width="2.2"/>' +
+          '<circle cx="0" cy="-9" r="7.5" fill="#111827" stroke="#f8fafc" stroke-width="2.2"/>' +
+        '</g>' +
+      '</g>';
+
+    svg.innerHTML = defs + hexLayer + portLayer + edgeLayer + vertexLayer + robberLayer;
+  }
+
+  /* ---------- Rendering: Private Hand Drawer ---------- */
+  function renderDrawer() {
+    if (ui.drawerPlayerId === null) return;
+    var p = getPlayer(ui.drawerPlayerId);
+    if (!p) return;
+    $("drawerDot").style.background = colorHex(p.color);
+    $("drawerName").textContent = p.name + " (" + calcTotalVP(p.id) + " VP total)";
+    var body = $("drawerBody");
+
+    // Lock screen if needed
+    if (ui.unlockedPlayerId !== p.id && !state.skipPasswords && p.pin) {
+      body.innerHTML =
+        '<div class="lock-box">' +
+          '<div style="font-size:30px;">🔒</div>' +
+          '<div style="font-weight:700;">Pass device to ' + esc(p.name) + '</div>' +
+          '<input type="password" id="unlockPinInput" placeholder="Enter Lock Key">' +
+          '<button type="button" id="unlockPinBtn" class="btn-primary" style="width:210px;">Unlock Hand</button>' +
+        '</div>';
+      return;
+    }
+
+    var isMyTurn = (p.id === activePlayer().id);
+    var discardNeed = 0;
+    for (var d = 0; d < state.discardQueue.length; d++) {
+      if (state.discardQueue[d].playerId === p.id) discardNeed = state.discardQueue[d].needed;
+    }
+
+    var html = "";
+
+    // Private Notices
+    if (p.notices.length > 0) {
+      html += '<div class="notice-box">' + p.notices.map(function (n) { return '<div>• ' + esc(n) + '</div>'; }).join("") +
+        '<button type="button" id="clearNoticesBtn" class="btn-ghost" style="margin-top:6px; padding:3px 8px; font-size:11px;">Clear</button></div>';
+    }
+
+    // Discard Prompt
+    if (discardNeed > 0) {
+      html += '<div class="ctx-banner discard" style="border-radius:10px;">Discard ' + discardNeed + ' more card(s) below.</div>';
+    }
+
+    // Read-Only Resource Grid (Discard 1 button ONLY during DISCARD phase)
+    html += '<div><div class="sec-label">Your Resources (' + totalCards(p.resources) + ' cards · Read-Only)</div><div class="res-grid">';
+    for (var i = 0; i < RESOURCES.length; i++) {
+      var r = RESOURCES[i], qty = p.resources[r] || 0;
+      html += '<div class="res-card">';
+      html += '<div class="res-icon">' + RES_META[r].icon + '</div>';
+      html += '<div class="res-name">' + RES_META[r].name + '</div>';
+      html += '<div class="res-qty">' + qty + '</div>';
+      if (rtc.role !== "viewer" && state.phase === "DISCARD" && discardNeed > 0) {
+        html += '<button type="button" class="discard-btn" data-discard="' + r + '"' + (qty <= 0 ? " disabled" : "") + '>−1</button>';
+      }
+      html += '</div>';
+    }
+    html += '</div></div>';
+
+    // Turn-Only Open Player Trade & Counter-Offer Handling
+    if (rtc.role !== "viewer" && state.phase === "MAIN") {
+      if (isMyTurn) {
+        html += '<button type="button" id="openTradeBtn" class="btn-primary" style="width:100%; padding:10px;">⇄ Trade (Players / Bank)</button>';
+        if (state.openTrade && state.openTrade.fromId === p.id) {
+          var ot = state.openTrade;
+          html += '<div class="trade-card">';
+          html += '<div><strong>Your Open Offer:</strong> Give ' + formatBundle(ot.give) + ' for ' + formatBundle(ot.want) + '</div>';
+          if (ot.rejectedBy.length > 0) {
+            html += '<div class="trade-pills">' + ot.rejectedBy.map(function (rid) {
+              return '<span class="status-pill declined">Declined by ' + esc(playerName(rid)) + '</span>';
+            }).join("") + '</div>';
+          }
+          if (ot.counters.length > 0) {
+            for (var ci = 0; ci < ot.counters.length; ci++) {
+              var co = ot.counters[ci];
+              var cp = getPlayer(co.fromId);
+              html += '<div style="border-top:1px solid var(--border); padding-top:8px;">';
+              html += '<div style="font-size:12px; margin-bottom:6px;"><strong>⇄ ' + esc(cp.name) + ' restructured:</strong> Gives ' + formatBundle(co.give) + ' for your ' + formatBundle(co.want) + '</div>';
+              html += '<div class="trade-actions">';
+              html += '<button type="button" class="btn-emerald" data-accept-counter="' + co.fromId + '">Accept Deal</button>';
+              html += '<button type="button" class="btn-danger" data-decline-counter="' + co.fromId + '">Decline Deal</button>';
+              html += '</div></div>';
+            }
+          }
+          html += '<button type="button" id="cancelMyTradeBtn" class="btn-ghost" style="font-size:12px;">Cancel Open Offer</button>';
+          html += '</div>';
+        }
+      } else {
+        if (state.openTrade) {
+          var ot2 = state.openTrade;
+          var creator = getPlayer(ot2.fromId);
+          var canAccept = hasCost(p.resources, ot2.want) && hasCost(creator.resources, ot2.give);
+          html += '<div class="trade-card">';
+          html += '<div><strong>⇄ ' + esc(creator.name) + ' offers:</strong> You get ' + formatBundle(ot2.give) + ' · You give ' + formatBundle(ot2.want) + '</div>';
+          if (!canAccept) html += '<div style="font-size:11px; color:#fca5a5;">Insufficient resources to accept as-is.</div>';
+          html += '<div class="trade-actions">';
+          html += '<button type="button" id="acceptTradeBtn" class="btn-emerald"' + (canAccept ? "" : " disabled") + '>Accept Trade</button>';
+          html += '<button type="button" id="restructureTradeBtn" class="btn-gold">Restructure</button>';
+          html += '<button type="button" id="rejectTradeBtn" class="btn-danger">Reject</button>';
+          html += '</div></div>';
+        } else {
+          html += '<div style="font-size:12px; color:var(--muted); text-align:center;">Only ' + esc(activePlayer().name) + ' can open a trade on their turn.</div>';
+        }
+      }
+    }
+
+    // Build Actions (Active Player in MAIN)
+    if (rtc.role !== "viewer" && isMyTurn && state.phase === "MAIN") {
+      html += '<div><div class="sec-label">Build &amp; Buy</div><div class="build-grid">';
+      var canRoad = p.roadsLeft > 0 && hasCost(p.resources, BUILD_COSTS.road) && validRoadEdges(p.id, null).length > 0;
+      var canSettle = p.settlementsLeft > 0 && hasCost(p.resources, BUILD_COSTS.settlement) && validSettlementVertices(p.id, false).length > 0;
+      var canCity = p.citiesLeft > 0 && hasCost(p.resources, BUILD_COSTS.city) && validCityVertices(p.id).length > 0;
+      var canDev = state.devDeck.length > 0 && hasCost(p.resources, BUILD_COSTS.dev);
+      html += '<button type="button" class="build-btn" data-build="road"' + (canRoad ? "" : " disabled") + '><span class="b-title">🛣 Road (' + p.roadsLeft + ')</span><span class="b-cost">🪵1 🧱1</span></button>';
+      html += '<button type="button" class="build-btn" data-build="settlement"' + (canSettle ? "" : " disabled") + '><span class="b-title">🏠 Settlement (' + p.settlementsLeft + ')</span><span class="b-cost">🪵1 🧱1 🐑1 🌾1</span></button>';
+      html += '<button type="button" class="build-btn" data-build="city"' + (canCity ? "" : " disabled") + '><span class="b-title">🏙 City (' + p.citiesLeft + ')</span><span class="b-cost">🌾2 🪨3</span></button>';
+      html += '<button type="button" class="build-btn" id="buyDevBtn"' + (canDev ? "" : " disabled") + '><span class="b-title">🃏 Dev Card (' + state.devDeck.length + ')</span><span class="b-cost">🐑1 🌾1 🪨1</span></button>';
+      html += '</div></div>';
+    }
+
+    // Development Cards
+    html += '<div><div class="sec-label">Development Cards (' + p.devCards.length + ')</div>';
+    if (p.devCards.length === 0) {
+      html += '<div style="font-size:12px; color:var(--muted);">No development cards yet.</div>';
+    } else {
+      html += '<div class="dev-list">';
+      for (var k = 0; k < p.devCards.length; k++) {
+        var dc = p.devCards[k];
+        var playable = rtc.role !== "viewer" && isMyTurn && dc.type !== "vp" && !state.playedDevThisTurn && dc.boughtTurn < state.turnNumber &&
+          (state.phase === "MAIN" || (state.phase === "PRE_ROLL" && dc.type === "knight"));
+        html += '<div class="dev-item"><div><div class="dev-meta">' + esc(DEV_NAMES[dc.type]) + '</div>';
+        html += '<div class="dev-sub">' + (dc.type === "vp" ? "Auto-counted toward 10 VP" : (dc.boughtTurn === state.turnNumber ? "Bought this turn" : "Ready to play")) + '</div></div>';
+        if (dc.type !== "vp") {
+          html += '<button type="button" class="btn-primary" style="padding:6px 10px; font-size:12px;" data-play-dev="' + dc.id + '"' + (playable ? "" : " disabled") + '>Play</button>';
+        }
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+    html += '</div>';
+
+    body.innerHTML = html;
+  }
+
+  /* ---------- Rendering: Unified Tap-to-Add Trade Bottom Sheet ---------- */
+  function renderTradeSheet() {
+    if (!ui.tradeMode) return;
+    var p = getPlayer(ui.drawerPlayerId);
+    if (!p) return;
+    var isCounter = (ui.tradeMode === "counter");
+    $("tradeSheetTitle").textContent = isCounter ? "Restructure Deal" : "Trade (Players / Bank)";
+
+    var giveChips = "", wantChips = "";
+    for (var i = 0; i < RESOURCES.length; i++) {
+      var r = RESOURCES[i];
+      if (ui.tradeGive[r] > 0) giveChips += '<button type="button" class="t-chip give" data-rem-give="' + r + '">' + RES_META[r].icon + '×' + ui.tradeGive[r] + ' ✕</button>';
+      if (ui.tradeWant[r] > 0) wantChips += '<button type="button" class="t-chip" data-rem-want="' + r + '">' + RES_META[r].icon + '×' + ui.tradeWant[r] + ' ✕</button>';
+    }
+    if (!giveChips) giveChips = '<span style="font-size:11px; color:var(--muted);">Tap your cards below</span>';
+    if (!wantChips) wantChips = '<span style="font-size:11px; color:var(--muted);">Tap request row</span>';
+
+    var html = '<div class="trade-strip">';
+    html += '<div class="strip-side"><div class="strip-lbl">YOU GIVE</div><div class="chip-wrap">' + giveChips + '</div></div>';
+    html += '<div style="font-size:18px; color:var(--sky); font-weight:800;">⇄</div>';
+    html += '<div class="strip-side"><div class="strip-lbl">YOU WANT</div><div class="chip-wrap">' + wantChips + '</div></div>';
+    html += '</div>';
+
+    // Row 1: Your Hand (tap to give)
+    html += '<div class="sec-label">Your Hand (tap to give)</div><div class="tap-row">';
+    for (var g = 0; g < RESOURCES.length; g++) {
+      var gr = RESOURCES[g];
+      var rem = (p.resources[gr] || 0) - (ui.tradeGive[gr] || 0);
+      html += '<button type="button" class="tap-card" data-add-give="' + gr + '"' + (rem <= 0 ? " disabled" : "") + '>';
+      html += '<span class="tc-i">' + RES_META[gr].icon + '</span><span>' + RES_META[gr].name + '</span><span class="tc-q">' + rem + ' left</span></button>';
+    }
+    html += '</div>';
+
+    // Row 2: Request (tap to want)
+    html += '<div class="sec-label">Request (tap to want)</div><div class="tap-row">';
+    for (var w = 0; w < RESOURCES.length; w++) {
+      var wr = RESOURCES[w];
+      html += '<button type="button" class="tap-card" data-add-want="' + wr + '">';
+      html += '<span class="tc-i">' + RES_META[wr].icon + '</span><span>' + RES_META[wr].name + '</span><span class="tc-q">+1</span></button>';
+    }
+    html += '</div>';
+
+    var validPlayerTrade = totalCards(ui.tradeGive) >= 1 && totalCards(ui.tradeWant) >= 1 && !hasOverlap(ui.tradeGive, ui.tradeWant);
+    var bt = !isCounter ? detectBankTrade(p.id, ui.tradeGive, ui.tradeWant) : null;
+
+    html += '<div style="display:flex; gap:8px;">';
+    if (isCounter) {
+      html += '<button type="button" id="submitCounterBtn" class="btn-gold" style="flex:1; padding:11px;"' + (validPlayerTrade ? "" : " disabled") + '>Send Restructured Deal</button>';
+    } else {
+      html += '<button type="button" id="submitOpenTradeBtn" class="btn-primary" style="flex:1; padding:11px;"' + (validPlayerTrade ? "" : " disabled") + '>Offer to Players</button>';
+      html += '<button type="button" id="submitBankTradeBtn" class="btn-emerald" style="flex:1; padding:11px;"' + (bt ? "" : " disabled") + '>' + (bt ? ("Bank (" + bt.rate + ":1)") : "Bank Trade") + '</button>';
+    }
+    html += '</div>';
+    $("tradeSheetContent").innerHTML = html;
+  }
+
+  /* ---------- Modals (Menu, Steal, Dev Picker, Victory) ---------- */
+  function openModal(html) {
+    $("modalBox").innerHTML = html;
+    $("modalBackdrop").classList.remove("hidden");
+  }
+  function closeModal() {
+    $("modalBackdrop").classList.add("hidden");
+    $("modalBox").innerHTML = "";
+  }
+
+  function showMenuModal() {
+    var logs = state.log.map(function (l) { return '<div class="log-entry">' + esc(l) + '</div>'; }).join("");
+    openModal(
+      '<h3 class="modal-title">Game Menu</h3>' +
+      '<div class="sec-label">Activity Log</div>' +
+      '<div class="log-list">' + (logs || "No events yet.") + '</div>' +
+      '<div style="display:flex; flex-direction:column; gap:8px;">' +
+        (rtc.role === "viewer"
+          ? '<button type="button" id="exitViewerBtn" class="btn-danger">Disconnect Live Viewer</button>'
+          : '<button type="button" id="reshuffleAskBtn" class="btn-gold">Reshuffle Board (Keep Players)</button>' +
+            '<div id="reshuffleConfirm" class="confirm-inline hidden"><span>Reset board &amp; progress with same players?</span><div style="display:flex; gap:8px;"><button type="button" id="reshuffleYesBtn" class="btn-danger" style="flex:1;">Yes, Reshuffle</button><button type="button" id="reshuffleNoBtn" class="btn-ghost" style="flex:1;">Cancel</button></div></div>' +
+            '<button type="button" id="newGameAskBtn" class="btn-danger">New Game (Setup Screen)</button>' +
+            '<div id="newGameConfirm" class="confirm-inline hidden"><span>Erase current game and return to setup?</span><div style="display:flex; gap:8px;"><button type="button" id="newGameYesBtn" class="btn-danger" style="flex:1;">Yes, New Game</button><button type="button" id="newGameNoBtn" class="btn-ghost" style="flex:1;">Cancel</button></div></div>') +
+        '<button type="button" id="closeModalBtn" class="btn-ghost">Close</button>' +
+      '</div>'
+    );
+  }
+
+  function showStealModal() {
+    var btns = state.stealTargets.map(function (tid) {
+      var tp = getPlayer(tid);
+      return '<button type="button" class="btn-primary" style="width:100%; margin-bottom:8px;" data-steal-id="' + tid + '">Steal 1 card from ' + esc(tp.name) + ' (' + totalCards(tp.resources) + ' cards)</button>';
+    }).join("");
+    openModal('<h3 class="modal-title">Choose Player to Steal From</h3>' + btns);
+  }
+
+  var devPickerState = { needed: 1, picks: [], onDone: null };
+  function showDevResourcePicker(title, subtitle, needed, onDone) {
+    devPickerState = { needed: needed, picks: [], onDone: onDone };
+    renderDevPickerModal(title, subtitle);
+  }
+  function renderDevPickerModal(title, subtitle) {
+    var chosen = devPickerState.picks.map(function (r) { return RES_META[r].icon + " " + RES_META[r].name; }).join(", ");
+    var btns = RESOURCES.map(function (r) {
+      return '<button type="button" class="tap-card" data-dev-pick="' + r + '"><span class="tc-i">' + RES_META[r].icon + '</span><span>' + RES_META[r].name + '</span></button>';
+    }).join("");
+    openModal(
+      '<h3 class="modal-title">' + esc(title) + '</h3>' +
+      '<p style="margin:0 0 10px; color:var(--muted); font-size:12.5px;">' + esc(subtitle) + '</p>' +
+      '<div class="tap-row">' + btns + '</div>' +
+      '<div style="font-size:12px; margin-bottom:10px;">Selected (' + devPickerState.picks.length + '/' + devPickerState.needed + '): ' + (chosen || "None") + '</div>' +
+      '<button type="button" id="closeModalBtn" class="btn-ghost" style="width:100%;">Cancel</button>'
+    );
+  }
+
+  function showVictoryModal() {
+    var w = getPlayer(state.winnerId);
+    if (!w) return;
+    openModal(
+      '<div style="text-align:center; padding:10px 0;">' +
+        '<div style="font-size:44px;">🏆</div>' +
+        '<h2 style="margin:6px 0;">' + esc(w.name) + ' Wins!</h2>' +
+        '<p style="color:var(--muted); margin:0 0 16px;">Final Score: ' + calcTotalVP(w.id) + ' Victory Points</p>' +
+        '<button type="button" id="victoryNewGameBtn" class="btn-emerald" style="width:100%; padding:12px;">Start New Game</button>' +
+      '</div>'
+    );
+  }
+
+  function renderAll() {
+    if (!state) {
+      $("setupScreen").classList.remove("hidden");
+      $("gameScreen").classList.add("hidden");
+      renderSetup();
+      return;
+    }
+    $("setupScreen").classList.add("hidden");
+    $("gameScreen").classList.remove("hidden");
+    renderTopBar();
+    renderSyncButton();
+    renderScoreboard();
+    renderBanners();
+    renderBoard();
+    renderMapTurnWidget();
+    renderBottomDock();
+    renderDrawer();
+    renderTradeSheet();
+  }
+
+  /* ---------- Event Delegation (Zero Inline Handlers) ---------- */
+  function bootApp() {
+    var jwb = $("jsBlockedBanner");
+    if (jwb) jwb.style.display = "none";
+    $("dismissErrorBtn").addEventListener("click", function () { $("errorBanner").classList.add("hidden"); });
+
+    // Setup Screen Events
+    $("countRow").addEventListener("click", function (ev) {
+      var btn = ev.target.closest(".count-btn");
+      if (!btn) return;
+      setupConfig.count = Number(btn.getAttribute("data-count"));
+      renderSetup();
+    });
+    $("skipPasswordsChk").addEventListener("change", function (ev) {
+      setupConfig.skipPasswords = !!ev.target.checked;
+      renderSetup();
+    });
+    $("playerSetupList").addEventListener("input", function (ev) {
+      var idx = Number(ev.target.getAttribute("data-pidx"));
+      var field = ev.target.getAttribute("data-field");
+      if (!isNaN(idx) && field && setupConfig.players[idx]) {
+        setupConfig.players[idx][field] = ev.target.value;
+      }
+    });
+    $("playerSetupList").addEventListener("click", function (ev) {
+      var btn = ev.target.closest("button");
+      if (!btn) return;
+      var action = btn.getAttribute("data-action");
+      var idx = Number(btn.getAttribute("data-pidx"));
+      if (action === "swatch") {
+        var newCol = btn.getAttribute("data-color");
+        var oldCol = setupConfig.players[idx].color;
+        for (var i = 0; i < setupConfig.players.length; i++) {
+          if (i !== idx && setupConfig.players[i].color === newCol) setupConfig.players[i].color = oldCol;
+        }
+        setupConfig.players[idx].color = newCol;
+        renderSetup();
+      } else if (action === "togglePin") {
+        var row = btn.closest(".ps-pin-row");
+        var inp = row ? row.querySelector("input") : null;
+        if (inp) {
+          inp.type = inp.type === "password" ? "text" : "password";
+          btn.textContent = inp.type === "password" ? "Show" : "Hide";
+        }
+      }
+    });
+    $("startGameBtn").addEventListener("click", function () { createNewGame(setupConfig); });
+    $("joinViewerSetupBtn").addEventListener("click", renderSyncModal);
+    $("syncBtn").addEventListener("click", renderSyncModal);
+
+    // Top Bar & Scoreboard & Dock
+    $("menuBtn").addEventListener("click", showMenuModal);
+    $("scoreboard").addEventListener("click", function (ev) {
+      var el = ev.target.closest("[data-open-hand]");
+      if (el) openDrawer(Number(el.getAttribute("data-open-hand")));
+    });
+    $("bottomDock").addEventListener("click", function (ev) {
+      var el = ev.target.closest("[data-open-hand]");
+      if (!el) return;
+      var pid = Number(el.getAttribute("data-open-hand"));
+      if (ui.drawerPlayerId === pid) closeDrawer(); else openDrawer(pid);
+    });
+
+    // Banners
+    $("bannerStack").addEventListener("click", function (ev) {
+      if (ev.target.id === "cancelBuildBtn") { ui.buildMode = null; renderAll(); }
+      if (ev.target.id === "cancelTradeBannerBtn") {
+        if (state && state.openTrade && rtc.role !== "viewer") {
+          state.openTrade = null;
+          addLog("Open trade offer cancelled.");
+          saveState(); renderAll();
+        }
+      }
+    });
+
+    // Board SVG Clicks
+    $("boardSvg").addEventListener("click", function (ev) {
+      var vEl = ev.target.closest("[data-vertex]");
+      if (vEl) { onVertexClick(Number(vEl.getAttribute("data-vertex"))); return; }
+      var eEl = ev.target.closest("[data-edge]");
+      if (eEl) { onEdgeClick(Number(eEl.getAttribute("data-edge"))); return; }
+      var hEl = ev.target.closest("[data-hex]");
+      if (hEl) { onHexClick(Number(hEl.getAttribute("data-hex"))); }
+    });
+
+    // Bottom-Right Map Turn Widget
+    $("mapTurnWidget").addEventListener("click", function (ev) {
+      if (ev.target.closest("#mapRollBtn")) { triggerDiceRoll(); return; }
+      if (ev.target.closest("#mapEndTurnBtn")) { endTurn(); }
+    });
+
+    // Drawer Events
+    $("drawerBackdrop").addEventListener("click", closeDrawer);
+    $("closeDrawerBtn").addEventListener("click", closeDrawer);
+    $("drawerBody").addEventListener("click", function (ev) {
+      var btn = ev.target.closest("button");
+      if (!btn) return;
+      if (btn.id === "unlockPinBtn") {
+        var inp = $("unlockPinInput");
+        var p = getPlayer(ui.drawerPlayerId);
+        if (p && inp && inp.value === p.pin) { ui.unlockedPlayerId = p.id; renderDrawer(); }
+        else { showToast("Incorrect lock key."); }
+        return;
+      }
+      if (btn.id === "clearNoticesBtn") {
+        var pl = getPlayer(ui.drawerPlayerId);
+        if (pl) { pl.notices = []; saveState(); renderDrawer(); }
+        return;
+      }
+      var disc = btn.getAttribute("data-discard");
+      if (disc) { onDiscardOne(ui.drawerPlayerId, disc); return; }
+      if (btn.id === "openTradeBtn") { openTradeSheet("create"); return; }
+      if (btn.id === "cancelMyTradeBtn") { state.openTrade = null; saveState(); renderAll(); return; }
+      if (btn.id === "acceptTradeBtn") { acceptOpenTrade(ui.drawerPlayerId); return; }
+      if (btn.id === "rejectTradeBtn") { rejectOpenTrade(ui.drawerPlayerId); return; }
+      if (btn.id === "restructureTradeBtn") { openTradeSheet("counter"); return; }
+      var accC = btn.getAttribute("data-accept-counter");
+      if (accC !== null) { acceptCounterOffer(Number(accC)); return; }
+      var decC = btn.getAttribute("data-decline-counter");
+      if (decC !== null) { declineCounterOffer(Number(decC)); return; }
+      var bMode = btn.getAttribute("data-build");
+      if (bMode) {
+        ui.buildMode = bMode;
+        closeDrawer();
+        renderAll();
+        return;
+      }
+      if (btn.id === "buyDevBtn") { buyDevCard(); return; }
+      var devId = btn.getAttribute("data-play-dev");
+      if (devId) { playDevCard(Number(devId)); }
+    });
+
+    // Trade Bottom Sheet Events
+    $("tradeSheetBackdrop").addEventListener("click", closeTradeSheet);
+    $("closeTradeSheetBtn").addEventListener("click", closeTradeSheet);
+    $("tradeSheetContent").addEventListener("click", function (ev) {
+      var btn = ev.target.closest("button");
+      if (!btn) return;
+      var ag = btn.getAttribute("data-add-give");
+      if (ag) {
+        ui.tradeGive[ag]++;
+        ui.tradeWant[ag] = 0; // auto prevent overlap
+        renderTradeSheet(); return;
+      }
+      var aw = btn.getAttribute("data-add-want");
+      if (aw) {
+        ui.tradeWant[aw]++;
+        ui.tradeGive[aw] = 0; // auto prevent overlap
+        renderTradeSheet(); return;
+      }
+      var rg = btn.getAttribute("data-rem-give");
+      if (rg) { ui.tradeGive[rg] = Math.max(0, ui.tradeGive[rg] - 1); renderTradeSheet(); return; }
+      var rw = btn.getAttribute("data-rem-want");
+      if (rw) { ui.tradeWant[rw] = Math.max(0, ui.tradeWant[rw] - 1); renderTradeSheet(); return; }
+      if (btn.id === "submitOpenTradeBtn") { submitOpenTrade(); return; }
+      if (btn.id === "submitBankTradeBtn") { submitBankTrade(); return; }
+      if (btn.id === "submitCounterBtn") { submitCounterOffer(); }
+    });
+
+    // Modal Events
+    $("modalBox").addEventListener("click", function (ev) {
+      var btn = ev.target.closest("button");
+      if (!btn) return;
+      if (btn.id === "closeModalBtn") { closeModal(); return; }
+      if (btn.id === "hostGenOfferBtn") { hostCreateOffer(); return; }
+      if (btn.id === "copyOfferBtn") {
+        var ob = $("hostOfferBox");
+        if (ob) { ob.select(); try { navigator.clipboard.writeText(ob.value); } catch (e) { document.execCommand("copy"); } showToast("Invite Code copied!"); }
+        return;
+      }
+      if (btn.id === "hostConnectBtn") {
+        var ai = $("hostAnswerInput");
+        if (ai && ai.value.trim()) hostAcceptAnswer(ai.value); else showToast("Paste the viewer's Join Code first.");
+        return;
+      }
+      if (btn.id === "viewerGenAnswerBtn") {
+        var oi = $("viewerOfferInput");
+        if (oi && oi.value.trim()) viewerAcceptOffer(oi.value); else showToast("Paste the Host's Invite Code first.");
+        return;
+      }
+      if (btn.id === "copyAnswerBtn") {
+        var ab = $("viewerAnswerBox");
+        if (ab) { ab.select(); try { navigator.clipboard.writeText(ab.value); } catch (e) { document.execCommand("copy"); } showToast("Join Code copied!"); }
+        return;
+      }
+      if (btn.id === "exitViewerBtn") { disconnectViewerMode(); return; }
+      if (btn.id === "reshuffleAskBtn") { $("reshuffleConfirm").classList.remove("hidden"); return; }
+      if (btn.id === "reshuffleNoBtn") { $("reshuffleConfirm").classList.add("hidden"); return; }
+      if (btn.id === "reshuffleYesBtn") {
+        var cfg = {
+          count: state.players.length,
+          skipPasswords: state.skipPasswords,
+          players: state.players.map(function (pl) { return { name: pl.name, color: pl.color, pin: pl.pin }; })
+        };
+        closeModal();
+        createNewGame(cfg);
+        return;
+      }
+      if (btn.id === "newGameAskBtn") { $("newGameConfirm").classList.remove("hidden"); return; }
+      if (btn.id === "newGameNoBtn") { $("newGameConfirm").classList.add("hidden"); return; }
+      if (btn.id === "newGameYesBtn" || btn.id === "victoryNewGameBtn") {
+        try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+        state = null;
+        closeModal();
+        renderAll();
+        return;
+      }
+      var sid = btn.getAttribute("data-steal-id");
+      if (sid !== null) { executeSteal(Number(sid)); return; }
+      var dp = btn.getAttribute("data-dev-pick");
+      if (dp) {
+        devPickerState.picks.push(dp);
+        if (devPickerState.picks.length >= devPickerState.needed) {
+          var cb = devPickerState.onDone;
+          var picks = devPickerState.picks.slice();
+          closeModal();
+          if (cb) cb(picks);
+        } else {
+          renderDevPickerModal("Year of Plenty", "Pick 1 more resource from the bank:");
+        }
+      }
+    });
+
+    // Boot
+    state = loadState();
+    renderAll();
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootApp);
+  } else {
+    bootApp();
+  }
+})();
+</script>
+</body>
+</html>
