@@ -927,7 +927,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     room: "",
     status: "idle",        // idle | connecting | live | error
     hostId: syncRandomId(),
-    clientId: syncRandomId(),
+    clientId: persistentClientId(),
+    lobby: null,           // {size, started, slots:[{slot,clientId,name,bot,claimedAt,lastSeen}]}
+    mySlot: null,          // claimed player index; 0 = host; null = spectator/unclaimed
+    pendingClaimSlot: null,
+    privateData: null,     // {slot, seq, player:{resources,devCards,notices}}
+    privateHashBySlot: {},
+    privateLastPublishAt: 0,
+    privateStartedFor: null,
+    seenActionIds: {},
+    executingRemote: false,
+    lobbySizeDraft: 0,
     seq: 0,
     lastSeq: -1,
     lastHostId: "",
@@ -984,6 +994,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     brokerDiag: [],
     diag: null
   };
+  function persistentClientId() {
+    try {
+      var id = localStorage.getItem("catan_client_id_v1");
+      if (!id) { id = syncRandomId() + syncRandomId(); localStorage.setItem("catan_client_id_v1", id); }
+      return id;
+    } catch (e) { return syncRandomId() + syncRandomId(); }
+  }
   function freshSyncDiag() {
     return {
       startedAt: Date.now(), mqttLib: "not loaded", heartbeats: 0, lastHeartbeatAt: 0,
@@ -1012,6 +1029,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       pubnubHistCount: 0, pubnubHistOk: 0, pubnubHistErr: 0, pubnubHistMsgs: 0,
       pubnubHistLastAt: 0, pubnubHistLastStatus: "-", pubnubHistLastError: "",
       pubnubPresenceSent: 0, pubnubPresenceOk: 0, pubnubPresenceErr: 0,
+      claimsSent: 0, claimsAccepted: 0, claimsRejected: 0,
+      actionsSent: 0, actionsReceived: 0, actionsApplied: 0, actionsRejected: 0,
+      privateSent: 0, privateReceived: 0, privateApplied: 0,
       lastError: ""
     };
   }
@@ -1030,7 +1050,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function syncDiagText() {
     var d = sync.diag || freshSyncDiag();
     var lines = [];
-    lines.push("DIAGNOSTICS v9 role=" + rtc.role + " room=" + (sync.room || "-") +
+    lines.push("DIAGNOSTICS v10 role=" + rtc.role + " room=" + (sync.room || "-") +
       " status=" + sync.status + " transportLive=" + !!sync.transportLive +
       " received=" + !!sync.received + " viewers=" + activeViewerCount());
     lines.push("topics mqttState=" + (sync.room ? syncStateTopic() : "-") +
@@ -1093,6 +1113,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       (d.pubnubHistLastError ? " err=" + d.pubnubHistLastError : ""));
     lines.push("pubnubPresence sent=" + d.pubnubPresenceSent + " ok=" + d.pubnubPresenceOk +
       " err=" + d.pubnubPresenceErr);
+    lines.push("lobby size=" + (sync.lobby ? sync.lobby.size : "-") +
+      " started=" + !!(sync.lobby && sync.lobby.started) +
+      " mySlot=" + (sync.mySlot === null ? "spectator" : sync.mySlot) +
+      " roster=" + lobbyRosterText() +
+      " claims sent/ok/rej=" + d.claimsSent + "/" + d.claimsAccepted + "/" + d.claimsRejected +
+      " actions sent/recv/applied/rej=" + d.actionsSent + "/" + d.actionsReceived + "/" + d.actionsApplied + "/" + d.actionsRejected +
+      " private sent/recv/applied=" + d.privateSent + "/" + d.privateReceived + "/" + d.privateApplied);
     lines.push("heartbeat count=" + d.heartbeats + " last=" + agoText(d.lastHeartbeatAt));
     lines.push("lastError=" + (d.lastError || "-"));
     return lines.join("\n");
@@ -1147,6 +1174,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function ntfyPresenceTopic() { return "catan-sync-" + sync.room + "-presence"; }
   function pubnubStateChannel(room) { return "catan-sync-" + (room || sync.room); }
   function pubnubPresenceChannel(room) { return "catan-sync-" + (room || sync.room) + "-presence"; }
+  function actionsChannel(room) { return "catan-sync-" + (room || sync.room) + "-actions"; }
+  function privateChannel(slot, room) { return "catan-sync-" + (room || sync.room) + "-private-" + slot; }
   function syncHash(str) {
     var h1 = 5381, h2 = 52711;
     for (var i = 0; i < str.length; i++) {
@@ -1218,6 +1247,381 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     try { return Promise.resolve(bytesToUtf8(bytes)); }
     catch (e2) { return Promise.reject(e2); }
   }
+
+  /* ---------- Multiplayer lobby (fixed size, host-authoritative) ----------
+     Host is slot 0. Lobby size is fixed at creation (2..player count);
+     slots beyond the lobby size, and unclaimed slots when the host starts
+     early, are bot/host-controlled. Joiners claim one open slot; claims
+     and game actions travel on the actions channel and are validated by
+     the host (first claim wins, sender must own the acting slot, existing
+     game rules then decide legality). Anyone beyond the lobby size, or
+     who has not claimed, is a read-only spectator.
+     Privacy: the public state channel carries a REDACTED state (resource
+     and dev-card counts only, no hands/notices/PINs/dev deck, sanitized
+     log). Each claimed player's hand/dev/notices go on a per-slot private
+     channel that only that client subscribes to. Caveat: public brokers
+     have no auth, so someone with the room code who deliberately
+     subscribes to another slot's private channel could read it; normal
+     clients never do, and no hand data is on the public channel. */
+  function isLobby() { return !!sync.room; }
+  function lobbyStarted() { return !!(sync.lobby && sync.lobby.started); }
+  function slotInfo(slot) {
+    if (!sync.lobby || !sync.lobby.slots) return null;
+    for (var i = 0; i < sync.lobby.slots.length; i++) {
+      if (sync.lobby.slots[i].slot === slot) return sync.lobby.slots[i];
+    }
+    return null;
+  }
+  function isBotSlot(pid) {
+    if (!sync.lobby) return false;
+    if (pid >= sync.lobby.size) return true;
+    var sl = slotInfo(pid);
+    return !!(sl && sl.bot);
+  }
+  function claimedCount() {
+    if (!sync.lobby) return 0;
+    var n = 0;
+    sync.lobby.slots.forEach(function (sl) { if (sl.clientId) n++; });
+    return n;
+  }
+  function lobbyFull() { return !!sync.lobby && claimedCount() >= sync.lobby.size; }
+  function lobbyRosterText() {
+    if (!sync.lobby) return "-";
+    return sync.lobby.slots.map(function (sl) {
+      var who = sl.bot ? "bot" : (sl.clientId ? (sl.clientId === sync.clientId ? "you" : "claimed") : "open");
+      return "P" + (sl.slot + 1) + ":" + who;
+    }).join(" ");
+  }
+  function newLobby(size) {
+    size = Math.max(2, Math.min(state ? state.players.length : 4, Math.floor(size) || 2));
+    var slots = [];
+    for (var i = 0; i < size; i++) {
+      slots.push({ slot: i, clientId: i === 0 ? sync.clientId : null,
+        name: state && state.players[i] ? state.players[i].name : ("Player " + (i + 1)),
+        bot: false, claimedAt: i === 0 ? Date.now() : 0, lastSeen: Date.now() });
+    }
+    return { size: size, started: false, slots: slots };
+  }
+  function persistSyncSession() {
+    try {
+      localStorage.setItem(SYNC_ROOM_KEY, JSON.stringify({
+        role: rtc.role, room: sync.room, slot: sync.mySlot,
+        lobby: rtc.role === "host" ? sync.lobby : undefined
+      }));
+    } catch (e) {}
+  }
+  function sanitizePublicLog(log) {
+    return asArr(log).map(function (line) {
+      var t = String(line);
+      if (/placed 2nd settlement & received/.test(t)) {
+        return t.replace(/ & received.*$/, " & received starting resources.");
+      }
+      if (/played Monopoly on .*\(gained \d+\)/.test(t)) {
+        return t.replace(/\(gained \d+\)/, "(gained cards)");
+      }
+      return t;
+    });
+  }
+  function publicStateForSync() {
+    var pub = JSON.parse(JSON.stringify(state));
+    pub.devDeckCount = (state.devDeck || []).length;
+    pub.devDeck = [];
+    pub.log = sanitizePublicLog(pub.log);
+    pub.players = pub.players.map(function (pl) {
+      return {
+        id: pl.id, name: pl.name, color: pl.color, pin: "",
+        resources: emptyHand(), resourceCount: totalCards(pl.resources),
+        devCards: [], devCount: (pl.devCards || []).length,
+        knightsPlayed: pl.knightsPlayed, roadsLeft: pl.roadsLeft,
+        settlementsLeft: pl.settlementsLeft, citiesLeft: pl.citiesLeft,
+        notices: []
+      };
+    });
+    return pub;
+  }
+  function privatePayloadForSlot(slot) {
+    var pl = getPlayer(slot);
+    if (!pl) return null;
+    return {
+      v: 1, k: "private", room: sync.room, hostId: sync.hostId,
+      seq: sync.seq, slot: slot, ts: Date.now(),
+      player: {
+        resources: cloneHand(pl.resources),
+        devCards: JSON.parse(JSON.stringify(pl.devCards || [])),
+        notices: (pl.notices || []).slice()
+      }
+    };
+  }
+  function mergePrivateIntoState() {
+    if (!state || !sync.privateData || sync.mySlot === null) return false;
+    if (sync.privateData.slot !== sync.mySlot) return false;
+    var pl = getPlayer(sync.mySlot);
+    if (!pl) return false;
+    pl.resources = cloneHand(sync.privateData.player.resources);
+    pl.devCards = JSON.parse(JSON.stringify(sync.privateData.player.devCards || []));
+    pl.notices = (sync.privateData.player.notices || []).slice();
+    pl.resourceCount = totalCards(pl.resources);
+    pl.devCount = pl.devCards.length;
+    sync.diag.privateApplied++;
+    return true;
+  }
+  function handlePrivateEnvelope(env) {
+    if (!env || env.room !== sync.room || typeof env.slot !== "number") return;
+    sync.diag.privateReceived++;
+    if (sync.mySlot === null || env.slot !== sync.mySlot) { diagTouch(); return; }
+    if (sync.privateData && env.seq < sync.privateData.seq) return;
+    sync.privateData = { slot: env.slot, seq: env.seq, player: env.player };
+    if (mergePrivateIntoState()) renderAll();
+    diagTouch();
+  }
+  /* Publish one small envelope (claim/action/private/presence) on every
+     transport. State chunks keep their existing queued paths. */
+  function publishEnvelope(channel, env, kind) {
+    var body = JSON.stringify(env);
+    if (typeof fetch !== "undefined") {
+      pubnubPublish(channel, env, kind).catch(function () {});
+      ntfyPublish(channel, body, kind).catch(function () {});
+    }
+    for (var i = 0; i < sync.clients.length; i++) {
+      var c = sync.clients[i];
+      if (!c.connected) continue;
+      var topic = channel;
+      if (kind === "action" || kind === "claim") topic = "catan-sync-" + sync.room + "/actions";
+      else if (kind === "private") topic = "catan-sync-" + sync.room + "/private/" + env.slot;
+      try { c.publish(topic, body, { qos: 1, retain: kind === "private" }); } catch (e) {}
+    }
+  }
+  function publishPrivateStates(force) {
+    if (rtc.role !== "host" || !sync.room || !state || !sync.lobby) return;
+    var now = Date.now();
+    sync.lobby.slots.forEach(function (sl) {
+      if (sl.slot === 0 || !sl.clientId || sl.bot) return;
+      var env = privatePayloadForSlot(sl.slot);
+      if (!env) return;
+      var hash = syncHash(JSON.stringify(env.player));
+      var initial = force === true || force === "initial";
+      if (!initial && sync.privateHashBySlot[sl.slot] === hash &&
+          now - sync.privateLastPublishAt < (force === "heartbeat" ? 55000 : 9000)) return;
+      sync.privateHashBySlot[sl.slot] = hash;
+      sync.diag.privateSent++;
+      publishEnvelope(privateChannel(sl.slot), env, "private");
+    });
+    sync.privateLastPublishAt = now;
+  }
+  function canActFor(pid) {
+    if (!sync.room) return true;               // offline pass-and-play
+    if (!lobbyStarted()) return false;
+    if (rtc.role === "host") return pid === 0 || isBotSlot(pid);
+    return sync.mySlot !== null && pid === sync.mySlot;
+  }
+  function lobbyStartedOrOffline() { return !sync.room || lobbyStarted(); }
+  function canViewHand(pid) {
+    if (!sync.room) return true;
+    if (rtc.role === "host" && isBotSlot(pid)) return true; // host runs bots
+    return sync.mySlot !== null && pid === sync.mySlot;
+  }
+  function sendRemoteAction(action) {
+    action.v = 1; action.k = "action"; action.room = sync.room;
+    action.clientId = sync.clientId; action.slot = sync.mySlot;
+    action.actionId = syncRandomId() + Date.now().toString(36);
+    action.ts = Date.now();
+    sync.diag.actionsSent++;
+    publishEnvelope(actionsChannel(), action, "action");
+    showToast("Move sent to host…");
+    diagTouch();
+  }
+  /* Gate a game action. Returns "local" (execute here), "remote" (sent to
+     host), or "block". pid = acting player. */
+  function gateActor(pid, action) {
+    if (sync.executingRemote) return "local";
+    if (!sync.room) return "local";
+    if (!lobbyStarted()) {
+      showToast("Lobby not started yet — waiting for players (" +
+        claimedCount() + "/" + (sync.lobby ? sync.lobby.size : "?") + ") or host to start.");
+      return "block";
+    }
+    if (rtc.role === "host") {
+      if (pid === 0 || isBotSlot(pid)) return "local";
+      showToast("That's " + playerName(pid) + "'s move — they play from their device.");
+      return "block";
+    }
+    if (sync.mySlot === null) { showToast("Spectator — claim a player slot to play."); return "block"; }
+    if (pid !== sync.mySlot) { showToast("You are " + playerName(sync.mySlot) + " — not your move."); return "block"; }
+    sendRemoteAction(action);
+    return "remote";
+  }
+  function claimSlot(slot) {
+    if (rtc.role !== "viewer" || !sync.room) return;
+    if (sync.mySlot !== null) { showToast("You already claimed " + playerName(sync.mySlot) + "."); return; }
+    sync.pendingClaimSlot = slot;
+    sync.diag.claimsSent++;
+    publishEnvelope(actionsChannel(), {
+      v: 1, k: "claim", room: sync.room, clientId: sync.clientId,
+      slot: slot, actionId: syncRandomId() + Date.now().toString(36), ts: Date.now()
+    }, "claim");
+    showToast("Claiming Player " + (slot + 1) + "…");
+    updateSyncUI();
+  }
+  function hostHandleClaim(env) {
+    if (rtc.role !== "host" || !sync.lobby || !env.clientId) return;
+    var slot = Math.floor(env.slot);
+    var sl = slotInfo(slot);
+    function reject(why) {
+      sync.diag.claimsRejected++;
+      diagErr("claim", why + " slot=" + slot);
+      publishSyncState(false); // republish roster so claimant sees truth
+    }
+    if (!sl || slot === 0) return reject("invalid/host slot");
+    if (sl.clientId === env.clientId) { // reclaim
+      sl.lastSeen = Date.now();
+      sync.diag.claimsAccepted++;
+      publishSyncState(false);
+      return;
+    }
+    if (sl.clientId) return reject("slot already claimed");
+    if (sl.bot || lobbyStarted()) return reject("lobby already started/full");
+    // One slot per device.
+    for (var i = 0; i < sync.lobby.slots.length; i++) {
+      if (sync.lobby.slots[i].clientId === env.clientId) return reject("device already has a slot");
+    }
+    sl.clientId = env.clientId;
+    sl.claimedAt = Date.now();
+    sl.lastSeen = Date.now();
+    sync.viewers[env.clientId] = Date.now();
+    sync.diag.claimsAccepted++;
+    showToast(playerName(slot) + " claimed (" + claimedCount() + "/" + sync.lobby.size + ")");
+    if (lobbyFull()) {
+      sync.lobby.started = true;
+      showToast("Lobby full — game started!");
+    }
+    persistSyncSession();
+    publishSyncState(false);
+    updateSyncUI();
+    renderAll();
+  }
+  function hostStartLobby() {
+    if (rtc.role !== "host" || !sync.lobby || sync.lobby.started) return;
+    sync.lobby.slots.forEach(function (sl) { if (!sl.clientId) sl.bot = true; });
+    sync.lobby.started = true;
+    showToast("Lobby started — unclaimed slots are bots (host-controlled).");
+    persistSyncSession();
+    publishSyncState(false);
+    updateSyncUI();
+    renderAll();
+  }
+  /* Host: validate + execute a remote action through existing game logic. */
+  function hostHandleAction(env) {
+    if (rtc.role !== "host" || !state || !env || !env.type) return;
+    sync.diag.actionsReceived++;
+    function reject(why) {
+      sync.diag.actionsRejected++;
+      diagErr("action", why + " type=" + env.type + " slot=" + env.slot);
+      publishSyncState(false);
+    }
+    if (!lobbyStarted()) return reject("lobby not started");
+    var sl = slotInfo(env.slot);
+    if (!sl || sl.bot || sl.clientId !== env.clientId) return reject("sender does not own slot");
+    var pid = env.slot;
+    var turnTypes = ["vertex", "edge", "hex", "roll", "endTurn", "steal",
+      "buyDev", "playDev", "openTrade", "bankTrade", "acceptCounter", "declineCounter", "cancelTrade"];
+    if (turnTypes.indexOf(env.type) >= 0 && pid !== activePlayer().id) {
+      return reject("out of turn");
+    }
+    if (env.type === "discard") {
+      var inQueue = state.discardQueue.some(function (q) { return q.playerId === pid; });
+      if (!inQueue) return reject("not in discard queue");
+    }
+    if ((env.type === "acceptTrade" || env.type === "rejectTrade" || env.type === "counterTrade")) {
+      if (!state.openTrade || state.openTrade.fromId === pid) return reject("not a trade responder");
+    }
+    var before = syncHash(JSON.stringify(state));
+    sync.executingRemote = true;
+    try {
+      switch (env.type) {
+        case "vertex":
+          ui.buildMode = env.buildMode || null;
+          onVertexClick(env.vid);
+          break;
+        case "edge":
+          ui.buildMode = env.buildMode || ui.buildMode;
+          onEdgeClick(env.eid);
+          break;
+        case "hex": onHexClick(env.hid); break;
+        case "roll": triggerDiceRoll(); break;
+        case "endTurn": endTurn(); break;
+        case "discard": onDiscardOne(pid, env.res); break;
+        case "steal": executeSteal(env.victimId); break;
+        case "buyDev": buyDevCard(); break;
+        case "playDev": playDevCard(env.cardId, env.picks); break;
+        case "openTrade":
+          ui.drawerPlayerId = pid;
+          ui.tradeGive = cloneHand(env.give); ui.tradeWant = cloneHand(env.want);
+          submitOpenTrade();
+          break;
+        case "bankTrade":
+          ui.drawerPlayerId = pid;
+          ui.tradeGive = cloneHand(env.give); ui.tradeWant = cloneHand(env.want);
+          submitBankTrade();
+          break;
+        case "counterTrade":
+          ui.drawerPlayerId = pid;
+          ui.tradeGive = cloneHand(env.give); ui.tradeWant = cloneHand(env.want);
+          submitCounterOffer();
+          break;
+        case "acceptTrade": acceptOpenTrade(pid); break;
+        case "rejectTrade": rejectOpenTrade(pid); break;
+        case "acceptCounter": acceptCounterOffer(env.counterFromId); break;
+        case "declineCounter": declineCounterOffer(env.counterFromId); break;
+        case "cancelTrade":
+          if (state.openTrade && state.openTrade.fromId === pid) {
+            state.openTrade = null;
+            addLog(playerName(pid) + " cancelled the open trade.");
+            saveState(); renderAll();
+          }
+          break;
+        case "clearNotices": {
+          var pl = getPlayer(pid);
+          if (pl) { pl.notices = []; saveState(); renderAll(); }
+          break;
+        }
+        default: return reject("unknown action");
+      }
+    } finally {
+      sync.executingRemote = false;
+      ui.buildMode = null;
+    }
+    if (syncHash(JSON.stringify(state)) === before && env.type !== "clearNotices") {
+      return reject("illegal/no-op in current phase");
+    }
+    sync.diag.actionsApplied++;
+    diagTouch();
+  }
+  function handleActionEnvelope(env) {
+    if (!env || env.room !== sync.room) { sync.diag.rejectedRoom++; return; }
+    if (env.actionId) {
+      if (sync.seenActionIds[env.actionId]) return;
+      if (Object.keys(sync.seenActionIds).length > 2000) sync.seenActionIds = {};
+      sync.seenActionIds[env.actionId] = 1;
+    }
+    if (rtc.role !== "host") return;
+    if (env.k === "claim") hostHandleClaim(env);
+    else if (env.k === "action") hostHandleAction(env);
+  }
+  function adoptLobby(lobby) {
+    if (!lobby || !Array.isArray(lobby.slots)) return;
+    sync.lobby = lobby;
+    var mine = null;
+    lobby.slots.forEach(function (sl) { if (sl.clientId === sync.clientId) mine = sl.slot; });
+    var changed = mine !== sync.mySlot;
+    sync.mySlot = mine;
+    if (mine !== null) sync.pendingClaimSlot = null;
+    persistSyncSession();
+    if (changed && mine !== null) {
+      showToast("You are " + playerName(mine) + (lobby.started ? " — game on!" : " — waiting for lobby to fill/start."));
+      startPrivateTransports();
+    }
+  }
+
   /* Transport-up is NOT Live: Live only once a viewer has applied host
      state, or the host has actually seen a viewer's presence. */
   function refreshSyncStatus(gen, role) {
@@ -1225,7 +1629,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.ntfyLive = !!(sync.ntfySseOpen || sync.ntfyPollOk || sync.ntfyPostOk);
     sync.pubnubLive = !!(sync.pubnubSubOk || sync.pubnubHistOk || sync.pubnubPubOk);
     sync.transportLive = !!(sync.mqttLive || sync.ntfyLive || sync.pubnubLive);
-    var peerLive = role === "viewer" ? !!sync.received : activeViewerCount() > 0;
+    var peerLive = role === "viewer" ? !!sync.received : (activeViewerCount() > 0 || claimedCount() > 1);
     if (peerLive) {
       sync.status = "live";
       if (!sync.announced) {
@@ -1253,13 +1657,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         msg.sentAt < sync.lastSentAt - 2000) {
       sync.diag.rejectedStale++; diagTouch(); return;
     }
-    var hash = syncHash(JSON.stringify(msg.state));
+    var hash = syncHash(JSON.stringify(msg.state) + JSON.stringify(msg.lobby || null));
     if (sync.received && hash === sync.lastStateHash) {
       sync.lastHostId = msg.hostId || sync.lastHostId;
       if (typeof msg.seq === "number") sync.lastSeq = msg.seq;
       if (typeof msg.sentAt === "number") sync.lastSentAt = Math.max(sync.lastSentAt, msg.sentAt);
       sync.diag.hashSame++;
       rtc.viewerConnected = true;
+      if (msg.lobby) adoptLobby(msg.lobby);
+      mergePrivateIntoState();
       updateSyncUI(); return;
     }
     var normalized = normalizeState(msg.state);
@@ -1275,9 +1681,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     rtc.viewerConnected = true;
     sync.lastStateHash = hash;
     state = normalized;
+    if (msg.lobby) adoptLobby(msg.lobby);
+    mergePrivateIntoState();
     var first = !sync.received;
     sync.received = true;
-    if (first) { showToast("Connected to Host! Live syncing…"); closeModal(); }
+    if (first) {
+      showToast("Connected to Host! Live syncing…");
+      if (sync.mySlot !== null) closeModal(); else renderSyncModal();
+    }
     renderAll();
     updateSyncUI();
   }
@@ -1304,7 +1715,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!syncModalOpen()) return;
     var box = $("modalBox");
     var marker = box ? box.querySelector("[data-sync-modal]") : null;
-    var key = rtc.role + ":" + sync.room;
+    var key = rtc.role + ":" + sync.room + ":" + sync.mySlot + ":" +
+      (sync.lobby ? claimedCount() + "/" + sync.lobby.size + (sync.lobby.started ? "s" : "") : "-");
     if (marker && marker.getAttribute("data-sync-key") === key && $("syncDiag")) {
       var st = $("syncStatusLine");
       if (st) st.textContent = syncStatusText();
@@ -1364,9 +1776,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (rtc.role !== "host" || !sync.room || !state) return;
     sync.seq++;
     sync.diag.stateSeqSent = sync.seq;
+    var publicState = publicStateForSync();
     var payloadObj = {
       type: "STATE_SYNC", room: sync.room, hostId: sync.hostId,
-      seq: sync.seq, sentAt: Date.now(), state: state
+      seq: sync.seq, sentAt: Date.now(), state: publicState,
+      lobby: sync.lobby
     };
     var payload = JSON.stringify(payloadObj);
     for (var i = 0; i < sync.clients.length; i++) {
@@ -1383,10 +1797,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         })(i, c);
       }
     }
-    publishNtfyState(payloadObj, payload, syncHash(JSON.stringify(state)),
-      sync.generation, forceNtfy);
-    publishPubNubState(payloadObj, payload, syncHash(JSON.stringify(state)),
-      sync.generation, forceNtfy);
+    var pubHash = syncHash(JSON.stringify(publicState) + JSON.stringify(sync.lobby || null));
+    publishNtfyState(payloadObj, payload, pubHash, sync.generation, forceNtfy);
+    publishPubNubState(payloadObj, payload, pubHash, sync.generation, forceNtfy);
+    publishPrivateStates(forceNtfy);
   }
   function broadcastStateToPeers() { publishSyncState(false); }
 
@@ -1581,7 +1995,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.diag.presenceSent++;
     ntfyPublish(ntfyPresenceTopic(), JSON.stringify({
       v: 1, k: leave ? "leave" : "presence", room: sync.room,
-      clientId: sync.clientId, ts: now
+      clientId: sync.clientId, slot: sync.mySlot, ts: now
     }), "presence").then(function () {
       if (gen !== sync.generation) return;
       sync.ntfyPostOk = true;
@@ -1700,6 +2114,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.ntfyLastOkAt = Date.now();
     var env;
     try { env = JSON.parse(outer.message); } catch (e) { sync.diag.rejectedInvalid++; diagErr("ntfyEnvelopeJSON", e); return; }
+    if (env && (env.k === "action" || env.k === "claim")) { handleActionEnvelope(env); return; }
+    if (env && env.k === "private") { handlePrivateEnvelope(env); return; }
     if (role === "host") { handleNtfyPresenceEnvelope(env, gen); return; }
     if (collect) {
       // Poll batch (may hold many cached heartbeats): assemble all, but the
@@ -1715,13 +2131,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
   }
 
-  function pollNtfy(gen, role, initial) {
+  function pollNtfy(gen, role, initial, kind) {
     if (typeof fetch === "undefined" || gen !== sync.generation || !sync.room) return;
-    if (sync.ntfyPollGen === gen && sync.ntfyPollBusy) return;
-    sync.ntfyPollGen = gen;
-    sync.ntfyPollBusy = true;
-    var topic = role === "host" ? ntfyPresenceTopic() : ntfyStateTopic();
-    var since = role === "host" ? "2m" : (!sync.received ? "10m" : "2m");
+    if (!kind && sync.ntfyPollGen === gen && sync.ntfyPollBusy) return;
+    if (!kind) { sync.ntfyPollGen = gen; sync.ntfyPollBusy = true; }
+    var topic = kind === "actions" ? actionsChannel()
+      : kind === "private" ? privateChannel(sync.mySlot)
+      : (role === "host" ? ntfyPresenceTopic() : ntfyStateTopic());
+    var since = kind ? "2m" : (role === "host" ? "2m" : (!sync.received ? "10m" : "2m"));
     sync.ntfyLastPollAt = Date.now();
     sync.diag.pollCount++;
     sync.diag.pollLastAt = Date.now();
@@ -1737,7 +2154,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         sync.ntfyPollOk = true;
         sync.ntfyLastOkAt = Date.now();
         refreshSyncStatus(gen, role);
-        var collect = role === "viewer" ? [] : null;
+        var collect = (!kind && role === "viewer") ? [] : null;
         var lines = String(text || "").split("\n");
         var msgCount = 0;
         for (var li = 0; li < lines.length; li++) if (lines[li]) msgCount++;
@@ -1762,17 +2179,20 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         refreshSyncStatus(gen, role);
       })
       .then(function () {
-        if (sync.ntfyPollGen === gen) sync.ntfyPollBusy = false;
+        if (!kind && sync.ntfyPollGen === gen) sync.ntfyPollBusy = false;
       });
   }
 
-  function openNtfyEventSource(gen, role) {
+  function openNtfyEventSource(gen, role, kind) {
     if (typeof EventSource === "undefined") return;
-    var topic = role === "host" ? ntfyPresenceTopic() : ntfyStateTopic();
-    var url = NTFY_BASE + "/" + topic + "/sse?since=" + (role === "host" ? "2m" : "10m");
+    var topic = kind === "actions" ? actionsChannel()
+      : kind === "private" ? privateChannel(sync.mySlot)
+      : (role === "host" ? ntfyPresenceTopic() : ntfyStateTopic());
+    var url = NTFY_BASE + "/" + topic + "/sse?since=" + (kind || role === "host" ? "2m" : "10m");
     var es;
     try { es = new EventSource(url); } catch (e) { sync.diag.sseLastError = String(e.message || e); diagErr("ntfySSE", e); return; }
-    if (role === "host") sync.ntfyPresenceEs = es; else sync.ntfyEs = es;
+    if (kind) { sync.ntfyExtraEs = sync.ntfyExtraEs || {}; sync.ntfyExtraEs[kind] = es; }
+    else if (role === "host") sync.ntfyPresenceEs = es; else sync.ntfyEs = es;
     es.onopen = function () {
       if (gen !== sync.generation) { try { es.close(); } catch (e) {} return; }
       sync.ntfySseOpen = true;
@@ -1818,6 +2238,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       try { sync.ntfyPresenceEs.close(); } catch (e) {}
       sync.ntfyPresenceEs = null;
     }
+    if (sync.ntfyExtraEs) {
+      for (var xk in sync.ntfyExtraEs) { try { sync.ntfyExtraEs[xk].close(); } catch (e) {} }
+      sync.ntfyExtraEs = {};
+    }
     if (sync.ntfyPollTimer) { clearInterval(sync.ntfyPollTimer); sync.ntfyPollTimer = null; }
     sync.ntfySseOpen = false;
     sync.ntfyPollOk = false;
@@ -1840,6 +2264,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.ntfyLastMsgAt = 0;
     openNtfyEventSource(gen, role);
     pollNtfy(gen, role, true);
+    if (role === "host") { openNtfyEventSource(gen, role, "actions"); pollNtfy(gen, role, true, "actions"); }
+    if (role === "viewer" && sync.mySlot !== null) {
+      openNtfyEventSource(gen, role, "private"); pollNtfy(gen, role, true, "private");
+    }
     if (role === "viewer") publishNtfyPresence(gen, false);
     sync.ntfyPollTimer = setInterval(function () {
       if (gen !== sync.generation) return;
@@ -1852,6 +2280,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         (role === "viewer" && !sync.received) ||
         sync.ntfyPollTicks % 6 === 0;
       if (needPoll) pollNtfy(gen, role, false);
+      if (role === "host") pollNtfy(gen, role, false, "actions");
+      if (role === "viewer" && sync.mySlot !== null) pollNtfy(gen, role, false, "private");
     }, 5000);
   }
 
@@ -2015,7 +2445,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!roomOverride) sync.pubnubLastPresenceAt = now;
     pubnubPublish(pubnubPresenceChannel(roomOverride), {
       v: 1, k: leave ? "leave" : "presence", room: roomOverride || sync.room,
-      clientId: sync.clientId, ts: now
+      clientId: sync.clientId, slot: sync.mySlot, ts: now
     }, "presence").then(function () {
       if (gen !== sync.generation) return;
       sync.pubnubLastOkAt = Date.now();
@@ -2039,6 +2469,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       if ((env.k === "presence" || env.k === "leave") && age > 90000) return;
       if (env.k === "state" && age > 600000) { sync.diag.rejectedStale++; diagTouch(); return; }
     }
+    if (env.k === "action" || env.k === "claim") { handleActionEnvelope(env); return; }
+    if (env.k === "private") { handlePrivateEnvelope(env); return; }
     if (role === "host") { handleNtfyPresenceEnvelope(env, gen); return; }
     if (collect) {
       if (env.k === "state") {
@@ -2053,8 +2485,13 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
   }
 
-  function pubnubHistory(gen, role) {
-    var channel = role === "host" ? pubnubPresenceChannel() : pubnubStateChannel();
+  function pubnubChannelFor(role, kind) {
+    if (kind === "actions") return actionsChannel();
+    if (kind === "private") return privateChannel(sync.mySlot);
+    return role === "host" ? pubnubPresenceChannel() : pubnubStateChannel();
+  }
+  function pubnubHistory(gen, role, kind) {
+    var channel = pubnubChannelFor(role, kind);
     var url = PUBNUB_BASE + "/v2/history/sub-key/demo/channel/" +
       encodeURIComponent(channel) + "?count=20";
     sync.diag.pubnubHistCount++;
@@ -2077,7 +2514,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       sync.pubnubHistOk = true;
       sync.pubnubLastOkAt = Date.now();
       refreshSyncStatus(gen, role);
-      var collect = role === "viewer" ? [] : null;
+      var collect = (!kind && role === "viewer") ? [] : null;
       items.forEach(function (item) {
         var raw = (item && typeof item === "object" && "message" in item) ? item.message : item;
         handlePubNubMessage(raw, gen, role, collect, true);
@@ -2104,9 +2541,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
      no replay; history covers the backlog), then each response's timetoken.
      Errors back off and retry while this generation is current; stop/restart
      aborts the in-flight request via stopPubNubTransports(). */
-  function pubnubSubscribeLoop(gen, role, timetoken, failStreak) {
+  function pubnubSubscribeLoop(gen, role, timetoken, failStreak, kind) {
     if (gen !== sync.generation || !sync.room || typeof fetch === "undefined") return;
-    var channel = role === "host" ? pubnubPresenceChannel() : pubnubStateChannel();
+    var channel = pubnubChannelFor(role, kind);
     var url = PUBNUB_BASE + "/subscribe/demo/" + encodeURIComponent(channel) +
       "/0/" + encodeURIComponent(String(timetoken || "0"));
     sync.diag.pubnubSubCount++;
@@ -2132,7 +2569,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       refreshSyncStatus(gen, role);
       msgs.forEach(function (raw) { handlePubNubMessage(raw, gen, role, null, false); });
       diagTouch();
-      pubnubSubscribeLoop(gen, role, nextTt, 0);
+      pubnubSubscribeLoop(gen, role, nextTt, 0, kind);
     }).catch(function (err) {
       if (gen !== sync.generation) return;
       sync.diag.pubnubSubErr++;
@@ -2144,7 +2581,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       refreshSyncStatus(gen, role);
       var delay = Math.min(15000, 2000 * Math.pow(2, Math.min(failStreak || 0, 3)));
       setTimeout(function () {
-        if (gen === sync.generation) pubnubSubscribeLoop(gen, role, timetoken, (failStreak || 0) + 1);
+        if (gen === sync.generation) pubnubSubscribeLoop(gen, role, timetoken, (failStreak || 0) + 1, kind);
       }, delay);
     });
   }
@@ -2168,7 +2605,35 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (typeof fetch === "undefined") return;
     pubnubHistory(gen, role);
     pubnubSubscribeLoop(gen, role, "0", 0);
+    if (role === "host") {
+      pubnubHistory(gen, role, "actions");
+      pubnubSubscribeLoop(gen, role, "0", 0, "actions");
+    }
+    if (role === "viewer" && sync.mySlot !== null) {
+      sync.privateStartedFor = sync.mySlot;
+      pubnubHistory(gen, role, "private");
+      pubnubSubscribeLoop(gen, role, "0", 0, "private");
+    }
     if (role === "viewer") publishPubNubPresence(gen, false);
+  }
+  /* Once a slot is claimed, subscribe to that slot's private channel. */
+  function startPrivateTransports() {
+    if (rtc.role !== "viewer" || sync.mySlot === null || !sync.room) return;
+    if (sync.privateStartedFor === sync.mySlot) return;
+    sync.privateStartedFor = sync.mySlot;
+    var gen = sync.generation;
+    if (typeof fetch !== "undefined") {
+      pubnubHistory(gen, "viewer", "private");
+      pubnubSubscribeLoop(gen, "viewer", "0", 0, "private");
+      openNtfyEventSource(gen, "viewer", "private");
+      pollNtfy(gen, "viewer", true, "private");
+    }
+    for (var i = 0; i < sync.clients.length; i++) {
+      var c = sync.clients[i];
+      if (c.connected) {
+        try { c.subscribe("catan-sync-" + sync.room + "/private/" + sync.mySlot, { qos: 1 }); } catch (e) {}
+      }
+    }
   }
 
   function endSyncClients() {
@@ -2178,7 +2643,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.clients = [];
   }
 
-  function startSync(role, room) {
+  function startSync(role, room, opts) {
+    opts = opts || {};
     var gen = ++sync.generation;
     if (sync.heartbeat) { clearInterval(sync.heartbeat); sync.heartbeat = null; }
     endSyncClients();
@@ -2201,6 +2667,18 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       return { url: url, state: "waiting-lib", sub: "-", msg: 0, lastAt: 0, lastError: "" };
     });
     sync.lastStateHash = "";
+    sync.privateData = null;
+    sync.privateHashBySlot = {};
+    sync.privateStartedFor = null;
+    sync.pendingClaimSlot = null;
+    sync.seenActionIds = {};
+    if (role === "host") {
+      sync.lobby = opts.lobby || newLobby(opts.lobbySize || (state ? state.players.length : 2));
+      sync.mySlot = 0;
+    } else {
+      sync.lobby = null;
+      sync.mySlot = (typeof opts.slot === "number") ? opts.slot : null;
+    }
     sync.ntfyLastHash = "";
     sync.ntfyLastPublishAt = 0;
     sync.ntfyBackoffUntil = 0;
@@ -2209,7 +2687,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     sync.pubnubLastPublishAt = 0;
     sync.pubnubBackoffUntil = 0;
     sync.pubnubLastPresenceAt = 0;
-    try { localStorage.setItem(SYNC_ROOM_KEY, JSON.stringify({ role: role, room: room })); } catch (e) {}
+    persistSyncSession();
     updateSyncUI();
 
     /* Heartbeat + HTTPS fallback start now, independent of the MQTT
@@ -2266,10 +2744,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
           sync.mqttLive = true;
           var bd = sync.brokerDiag[brokerIdx];
           if (bd) { bd.state = "connected"; bd.lastAt = Date.now(); bd.lastError = ""; }
-          var subTopic = role === "host"
-            ? "catan-sync-" + sync.room + "/presence/+" : syncStateTopic();
+          var subTopics = role === "host"
+            ? ["catan-sync-" + sync.room + "/presence/+", "catan-sync-" + sync.room + "/actions"]
+            : [syncStateTopic()].concat(sync.mySlot !== null
+                ? ["catan-sync-" + sync.room + "/private/" + sync.mySlot] : []);
           try {
-            client.subscribe(subTopic, { qos: role === "host" ? 0 : 1 }, function (err) {
+            client.subscribe(subTopics, { qos: 1 }, function (err) {
               if (bd) bd.sub = err ? ("ERR " + err.message) : "ok";
               if (err) diagErr("mqttSubscribe " + url, err);
               diagTouch();
@@ -2291,21 +2771,26 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
           if (bd2) { bd2.msg++; bd2.lastAt = Date.now(); }
           var text = "";
           try { text = message.toString(); } catch (e) { return; }
-          if (role === "host") {
-            var parts = topic.split("/");
-            var vid = parts[parts.length - 1];
-            var before = activeViewerCount();
-            if (text) {
-              sync.viewers[vid] = Date.now();
+          if (!text) {
+            if (topic.indexOf("/presence/") >= 0) {
+              delete sync.viewers[topic.split("/").pop()];
+              updateSyncUI();
+            }
+            return; // retained cleared
+          }
+          var msg;
+          try { msg = JSON.parse(text); } catch (e) {
+            // Legacy MQTT presence payload "1"
+            if (role === "host" && topic.indexOf("/presence/") >= 0) {
+              sync.viewers[topic.split("/").pop()] = Date.now();
               sync.diag.presenceReceived++;
-              sync.diag.presenceLastAt = Date.now();
-            } else delete sync.viewers[vid];
-            updateSyncUI();
+              updateSyncUI();
+            } else { sync.diag.rejectedInvalid++; diagErr("mqttJSON", e); }
             return;
           }
-          if (!text) return; // retained state cleared (host stopped)
-          var msg;
-          try { msg = JSON.parse(text); } catch (e) { sync.diag.rejectedInvalid++; diagErr("mqttJSON", e); return; }
+          if (msg && (msg.k === "action" || msg.k === "claim")) { handleActionEnvelope(msg); return; }
+          if (msg && msg.k === "private") { handlePrivateEnvelope(msg); return; }
+          if (role === "host") { handleNtfyPresenceEnvelope(msg, gen); return; }
           applySyncStateMessage(msg, gen);
         });
 
@@ -2384,6 +2869,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
     rtc.role = "host";
     rtc.viewerConnected = false;
+    sync.lobby = null;
+    sync.mySlot = null;
+    sync.privateData = null;
+    sync.privateStartedFor = null;
     sync.room = "";
     sync.status = "idle";
     sync.received = false;
@@ -2398,8 +2887,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function hostStartSharing() {
     if (!state) { showToast("Start a game first, then share it."); return; }
-    var room = (rtc.role === "host" && sync.room) ? sync.room : generateRoomCode();
-    startSync("host", room);
+    if (rtc.role === "host" && sync.room) { renderSyncModal(); return; }
+    var sel = $("lobbySizeSelect");
+    var size = sel ? Number(sel.value) : (sync.lobbySizeDraft || state.players.length);
+    startSync("host", generateRoomCode(), { lobbySize: size });
     renderSyncModal();
   }
   function hostStopSharing() {
@@ -2425,8 +2916,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem(SYNC_ROOM_KEY) || "null"); } catch (e) {}
     if (!saved || !saved.room || normalizeRoomCode(saved.room).length !== 6) return;
-    if (saved.role === "viewer") startSync("viewer", normalizeRoomCode(saved.room));
-    else if (saved.role === "host" && state) startSync("host", normalizeRoomCode(saved.room));
+    if (saved.role === "viewer") {
+      startSync("viewer", normalizeRoomCode(saved.room),
+        { slot: typeof saved.slot === "number" ? saved.slot : null });
+    } else if (saved.role === "host" && state) {
+      startSync("host", normalizeRoomCode(saved.room), { lobby: saved.lobby || null });
+    }
   }
 
   function transportSummary() {
@@ -2441,20 +2936,45 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
   function syncStatusText() {
     if (!sync.room) return "";
+    var roster = sync.lobby ? (" Lobby " + claimedCount() + "/" + sync.lobby.size +
+      (sync.lobby.started ? " started" : " waiting") + " [" + lobbyRosterText() + "].") : "";
     if (rtc.role === "viewer") {
       if (sync.received) {
-        return sync.transportLive
-          ? "● Live — mirroring host board (last state " + agoText(sync.lastAppliedAt) + ")."
-          : "⚠ Reconnecting — showing last host board (" + agoText(sync.lastAppliedAt) + ").";
+        var who = sync.mySlot !== null ? ("You are " + playerName(sync.mySlot) + ".")
+          : "Spectator (read-only) — claim an open slot to play.";
+        return (sync.transportLive ? "● Live — " : "⚠ Reconnecting — ") + who + roster +
+          " Last state " + agoText(sync.lastAppliedAt) + ".";
       }
       return "⏳ Waiting for host board — NO state received yet. Transport: " +
         transportSummary() + ". Check room code matches host exactly and host is sharing.";
     }
-    var n = activeViewerCount();
-    if (n > 0) return "● Live — " + n + " viewer" + (n === 1 ? "" : "s") +
-      " connected. Transport: " + transportSummary() + ".";
-    return "📡 Sharing room " + sync.room + " — 0 viewers seen yet (not live with anyone). " +
-      "Board seq " + sync.diag.stateSeqSent + " published. Transport: " + transportSummary() + ".";
+    return "📡 Hosting room " + sync.room + "." + roster +
+      " Transport: " + transportSummary() + ".";
+  }
+  function lobbyRosterHtml() {
+    if (!sync.lobby) return "";
+    var html = '<div style="margin:8px 0;">';
+    sync.lobby.slots.forEach(function (sl) {
+      var pname = state && state.players[sl.slot] ? state.players[sl.slot].name : ("Player " + (sl.slot + 1));
+      var status = sl.bot ? "🤖 Bot (host-controlled)"
+        : sl.clientId ? (sl.clientId === sync.clientId ? "✅ You" : "✅ Claimed")
+        : "⬜ Open";
+      html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;font-size:13px;">' +
+        '<span>' + esc(pname) + (sl.slot === 0 ? " (host)" : "") + '</span><span>' + status;
+      if (rtc.role === "viewer" && sync.mySlot === null && !sl.clientId && !sl.bot &&
+          !sync.lobby.started && sl.slot !== 0) {
+        html += ' <button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;" data-claim-slot="' + sl.slot + '">Claim</button>';
+      }
+      html += '</span></div>';
+    });
+    if (state && state.players.length > sync.lobby.size) {
+      for (var i = sync.lobby.size; i < state.players.length; i++) {
+        html += '<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:13px;">' +
+          '<span>' + esc(state.players[i].name) + '</span><span>🤖 Bot (host-controlled)</span></div>';
+      }
+    }
+    html += '</div>';
+    return html;
   }
 
   function renderSyncButton() {
@@ -2462,11 +2982,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     if (!btn) return;
     if (rtc.role === "viewer") {
       btn.className = "sync-btn viewer";
-      btn.textContent = sync.received ? (rtc.viewerConnected ? "👁 Live" : "👁 Reconnecting") : "👁 Waiting";
+      btn.textContent = !sync.received ? "👁 Waiting"
+        : sync.mySlot !== null ? ("🎮 P" + (sync.mySlot + 1) + (lobbyStarted() ? " Live" : " Lobby"))
+        : "👁 Spectator";
     } else if (sync.room) {
-      var n = activeViewerCount();
-      btn.className = "sync-btn" + (activeViewerCount() > 0 ? " live" : "");
-      btn.textContent = "📡 " + sync.room + (n > 0 ? (" · " + n + "👁") : "");
+      btn.className = "sync-btn" + (claimedCount() > 1 ? " live" : "");
+      btn.textContent = "📡 " + sync.room + " " + claimedCount() + "/" + (sync.lobby ? sync.lobby.size : "?");
     } else {
       btn.className = "sync-btn";
       btn.textContent = "📡 Sync";
@@ -2477,13 +2998,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var existing = $("viewerRoomInput");
     if (existing) sync.draftCode = existing.value;
     var html = '<div data-sync-modal="1" data-sync-key="' + esc(rtc.role + ":" + sync.room) + '"><h3 class="modal-title">📡 Live Sync (Room Code)</h3>';
-    html += '<p style="margin:0 0 10px; font-size:12px; color:var(--muted);">Works across different networks — no copy-pasting long codes. Needs internet on both devices (syncs over MQTT, HTTPS and PubNub in parallel). Anyone with the room code can view this board (including hands), so share it only with your players.</p>';
+    html += '<p style="margin:0 0 10px; font-size:12px; color:var(--muted);">Fixed-size lobby: host creates a code for a set number of players, each joiner claims one player slot and plays only that player, seeing only their own hand. Extra joiners spectate read-only. Needs internet (MQTT, HTTPS and PubNub in parallel). Public board data is redacted to counts; hands travel on per-player private channels — but public brokers have no auth, so share the code only with your players.</p>';
 
     if (rtc.role === "viewer") {
       html += '<div class="sync-step">';
-      html += '<div class="sync-step-title">VIEWER: Room ' + esc(sync.room) + '</div>';
+      html += '<div class="sync-step-title">' + (sync.mySlot !== null ? "PLAYER " + (sync.mySlot + 1) : "SPECTATOR") + ': Room ' + esc(sync.room) + '</div>';
       html += '<div id="syncStatusLine" style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
-      html += '<button type="button" id="exitViewerBtn" class="btn-danger" style="width:100%;">Disconnect Viewer</button>';
+      html += lobbyRosterHtml();
+      html += '<button type="button" id="exitViewerBtn" class="btn-danger" style="width:100%;">Disconnect</button>';
       html += '</div>';
     } else {
       if (state) {
@@ -2493,20 +3015,30 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
           html += '<div style="font-size:11px; color:var(--muted);">Tell your players this room code:</div>';
           html += '<div class="sync-room-code">' + esc(sync.room) + '</div>';
           html += '<div id="syncStatusLine" style="font-size:12px; margin-bottom:10px;">' + esc(syncStatusText()) + '</div>';
+          html += lobbyRosterHtml();
+          if (sync.lobby && !sync.lobby.started) {
+            html += '<button type="button" id="hostStartLobbyBtn" class="btn-emerald" style="width:100%; margin-bottom:8px;">Start Now (bots fill open slots)</button>';
+            html += '<div style="font-size:11px;color:var(--muted);margin-bottom:8px;">Or wait — game unlocks automatically when the lobby is full (' + claimedCount() + '/' + sync.lobby.size + ').</div>';
+          }
           html += '<button type="button" id="copyRoomBtn" class="btn-ghost" style="width:100%; margin-bottom:8px;">Copy Room Code</button>';
           html += '<button type="button" id="hostStopBtn" class="btn-danger" style="width:100%;">Stop Sharing</button>';
         } else {
-          html += '<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Create a room code, then players join with just that code on their own device.</div>';
-          html += '<button type="button" id="hostStartBtn" class="btn-primary" style="width:100%;">Create Room Code &amp; Start Sharing</button>';
+          html += '<div style="font-size:12px; color:var(--muted); margin-bottom:10px;">Fixed lobby size (including you as Player 1). Remaining players in this game become host-controlled bots.</div>';
+          html += '<label style="font-size:12px;">Lobby size: <select id="lobbySizeSelect" style="padding:6px;">';
+          for (var ls = 2; ls <= state.players.length; ls++) {
+            html += '<option value="' + ls + '"' + (ls === state.players.length ? " selected" : "") + '>' + ls + ' players</option>';
+          }
+          html += '</select></label>';
+          html += '<button type="button" id="hostStartBtn" class="btn-primary" style="width:100%; margin-top:8px;">Create Lobby &amp; Room Code</button>';
         }
         html += '</div>';
       }
 
       html += '<div class="sync-step">';
-      html += '<div class="sync-step-title">VIEWER: Join a Host\'s Board</div>';
+      html += '<div class="sync-step-title">JOIN: Claim a Player Slot</div>';
       html += '<div style="font-size:11px; color:var(--muted); margin-bottom:4px;">Enter the host\'s 6-character room code:</div>';
       html += '<input id="viewerRoomInput" class="sync-room-input" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="32" placeholder="ABC123" value="' + esc(sync.draftCode || "") + '">';
-      html += '<button type="button" id="viewerJoinBtn" class="btn-gold" style="width:100%; margin-top:8px;">Join Room</button>';
+      html += '<button type="button" id="viewerJoinBtn" class="btn-gold" style="width:100%; margin-top:8px;">Join Lobby</button>';
       html += '</div>';
     }
 
@@ -2531,12 +3063,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     raw.log = asArr(raw.log);
     raw.devDeck = asArr(raw.devDeck);
     raw.discardQueue = asArr(raw.discardQueue);
+    if (typeof raw.devDeckCount !== "number") raw.devDeckCount = raw.devDeck.length;
     raw.stealTargets = asArr(raw.stealTargets);
     for (var i = 0; i < raw.players.length; i++) {
       var p = raw.players[i];
       p.resources = cloneHand(p.resources);
       p.devCards = asArr(p.devCards);
       p.notices = asArr(p.notices);
+      if (typeof p.resourceCount !== "number") p.resourceCount = totalCards(p.resources);
+      if (typeof p.devCount !== "number") p.devCount = p.devCards.length;
     }
     if (raw.openTrade) {
       raw.openTrade.give = cloneHand(raw.openTrade.give);
@@ -2619,6 +3154,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     ui.unlockedPlayerId = null;
     ui.buildMode = null;
     ui.tradeMode = null;
+    if (sync.room && rtc.role === "host" && sync.lobby) {
+      var oldSlots = sync.lobby.slots;
+      sync.lobby = newLobby(Math.min(sync.lobby.size, cfg.count));
+      sync.lobby.slots.forEach(function (sl, i) {
+        if (oldSlots[i] && oldSlots[i].clientId) sl.clientId = oldSlots[i].clientId;
+      });
+      persistSyncSession();
+    }
     saveState();
     renderAll();
   }
@@ -2810,8 +3353,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   /* ---------- Actions: Setup, Build, Roll, Discard, Robber, Steal, Turn ---------- */
   function onVertexClick(vid) {
-    if (!state || state.phase === "GAME_OVER" || rtc.role === "viewer") return;
+    if (!state || state.phase === "GAME_OVER") return;
     var p = activePlayer();
+    if (gateActor(p.id, { type: "vertex", vid: vid, buildMode: ui.buildMode }) !== "local") return;
     if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") && state.setupStep === "SETTLEMENT") {
       if (validSettlementVertices(p.id, true).indexOf(vid) === -1) return;
       state.board.vertices[vid].owner = p.id;
@@ -2867,8 +3411,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function onEdgeClick(eid) {
-    if (!state || state.phase === "GAME_OVER" || rtc.role === "viewer") return;
+    if (!state || state.phase === "GAME_OVER") return;
     var p = activePlayer();
+    if (gateActor(p.id, { type: "edge", eid: eid, buildMode: ui.buildMode }) !== "local") return;
     if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") && state.setupStep === "ROAD") {
       if (validRoadEdges(p.id, state.setupLastVertex).indexOf(eid) === -1) return;
       state.board.edges[eid].owner = p.id;
@@ -2914,7 +3459,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function triggerDiceRoll() {
-    if (!state || state.phase !== "PRE_ROLL" || ui.isRolling || rtc.role === "viewer") return;
+    if (!state || state.phase !== "PRE_ROLL" || ui.isRolling) return;
+    if (gateActor(activePlayer().id, { type: "roll" }) !== "local") return;
     ui.isRolling = true;
     var d1 = Math.floor(Math.random() * 6) + 1;
     var d2 = Math.floor(Math.random() * 6) + 1;
@@ -2986,7 +3532,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function onDiscardOne(pid, res) {
-    if (!state || state.phase !== "DISCARD" || rtc.role === "viewer") return;
+    if (!state || state.phase !== "DISCARD") return;
+    if (gateActor(pid, { type: "discard", res: res }) !== "local") return;
     var p = getPlayer(pid);
     if (!p || (p.resources[res] || 0) <= 0) return;
     var entryIdx = -1;
@@ -3009,7 +3556,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function onHexClick(hid) {
-    if (!state || state.phase !== "MOVE_ROBBER" || rtc.role === "viewer") return;
+    if (!state || state.phase !== "MOVE_ROBBER") return;
+    if (gateActor(activePlayer().id, { type: "hex", hid: hid }) !== "local") return;
     if (hid === state.board.robberHex) { showToast("Robber must move to a different hex."); return; }
     state.board.robberHex = hid;
     ui.robberHop = true;
@@ -3042,7 +3590,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function executeSteal(victimId) {
-    if (!state || state.phase !== "STEAL" || rtc.role === "viewer") return;
+    if (!state || state.phase !== "STEAL") return;
+    if (gateActor(activePlayer().id, { type: "steal", victimId: victimId }) !== "local") { closeModal(); return; }
     var ap = activePlayer();
     var victim = getPlayer(victimId);
     if (!victim) return;
@@ -3067,7 +3616,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function endTurn() {
-    if (!state || state.phase !== "MAIN" || rtc.role === "viewer") return;
+    if (!state || state.phase !== "MAIN") return;
+    if (gateActor(activePlayer().id, { type: "endTurn" }) !== "local") return;
     if (state.freeRoadsLeft > 0) { showToast("Place your remaining free Road Building road first."); return; }
     state.openTrade = null;
     state.playedDevThisTurn = false;
@@ -3083,8 +3633,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   /* ---------- Dev Cards ---------- */
   function buyDevCard() {
-    if (rtc.role === "viewer") return;
     var p = activePlayer();
+    if (gateActor(p.id, { type: "buyDev" }) !== "local") return;
     if (state.phase !== "MAIN" || !hasCost(p.resources, BUILD_COSTS.dev) || state.devDeck.length === 0) return;
     deductCost(p.resources, BUILD_COSTS.dev);
     var type = state.devDeck.pop();
@@ -3096,9 +3646,26 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     saveState(); renderAll();
   }
 
-  function playDevCard(cardId) {
-    if (rtc.role === "viewer") return;
+  function playDevCard(cardId, picks) {
     var p = activePlayer();
+    var needsPicks = false;
+    for (var ci = 0; ci < p.devCards.length; ci++) {
+      if (p.devCards[ci].id === cardId &&
+          (p.devCards[ci].type === "year_of_plenty" || p.devCards[ci].type === "monopoly")) needsPicks = true;
+    }
+    if (!sync.executingRemote && sync.room && rtc.role === "viewer" && needsPicks && !picks) {
+      if (sync.mySlot !== p.id) { showToast("Not your card."); return; }
+      var cardType = p.devCards.filter(function (c) { return c.id === cardId; })[0].type;
+      showDevResourcePicker(
+        cardType === "monopoly" ? "Monopoly" : "Year of Plenty",
+        cardType === "monopoly" ? "Choose 1 resource to take from all opponents:" : "Pick 2 resources from the bank:",
+        cardType === "monopoly" ? 1 : 2,
+        function (chosen) {
+          if (gateActor(p.id, { type: "playDev", cardId: cardId, picks: chosen }) !== "local") return;
+        });
+      return;
+    }
+    if (gateActor(p.id, { type: "playDev", cardId: cardId, picks: picks }) !== "local") return;
     if (state.phase !== "MAIN" && state.phase !== "PRE_ROLL") return;
     var idx = -1;
     for (var i = 0; i < p.devCards.length; i++) if (p.devCards[i].id === cardId) { idx = i; break; }
@@ -3132,18 +3699,20 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       return;
     }
     if (card.type === "year_of_plenty") {
-      showDevResourcePicker("Year of Plenty", "Pick 2 resources from the bank:", 2, function (picks) {
+      var applyYop = function (picks) {
         p.devCards.splice(idx, 1);
         state.playedDevThisTurn = true;
         for (var k = 0; k < picks.length; k++) p.resources[picks[k]]++;
         addLog(p.name + " played Year of Plenty.");
         showToast("Received 2 resources from bank!");
         saveState(); renderAll();
-      });
+      };
+      if (picks && picks.length === 2) applyYop(picks);
+      else showDevResourcePicker("Year of Plenty", "Pick 2 resources from the bank:", 2, applyYop);
       return;
     }
     if (card.type === "monopoly") {
-      showDevResourcePicker("Monopoly", "Choose 1 resource to take from all opponents:", 1, function (picks) {
+      var applyMonopoly = function (picks) {
         var r = picks[0];
         p.devCards.splice(idx, 1);
         state.playedDevThisTurn = true;
@@ -3162,7 +3731,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         addLog(p.name + " played Monopoly on " + RES_META[r].name + " (gained " + stolenTotal + ").");
         showToast("Monopoly gained " + stolenTotal + " " + RES_META[r].name + "!");
         saveState(); renderAll();
-      });
+      };
+      if (picks && picks.length === 1) applyMonopoly(picks);
+      else showDevResourcePicker("Monopoly", "Choose 1 resource to take from all opponents:", 1, applyMonopoly);
     }
   }
 
@@ -3200,7 +3771,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function openTradeSheet(mode) {
-    if (rtc.role === "viewer") return;
+    if (sync.room && !canViewHand(ui.drawerPlayerId)) { showToast("Only your own portfolio."); return; }
+    if (sync.room && !lobbyStarted()) { showToast("Lobby not started yet."); return; }
     ui.tradeMode = mode; // 'create' or 'counter'
     if (mode === "counter" && state.openTrade) {
       // Pre-fill from responder's perspective: responder gives what creator wanted, wants what creator offered
@@ -3228,6 +3800,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function submitOpenTrade() {
     var ap = activePlayer();
+    if (gateActor(ap.id, { type: "openTrade", give: cloneHand(ui.tradeGive), want: cloneHand(ui.tradeWant) }) !== "local") { closeTradeSheet(); return; }
     if (state.phase !== "MAIN" || ui.drawerPlayerId !== ap.id) return;
     if (totalCards(ui.tradeGive) < 1 || totalCards(ui.tradeWant) < 1 || hasOverlap(ui.tradeGive, ui.tradeWant)) return;
     if (!hasCost(ap.resources, ui.tradeGive)) return;
@@ -3246,6 +3819,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function submitBankTrade() {
     var ap = activePlayer();
+    if (gateActor(ap.id, { type: "bankTrade", give: cloneHand(ui.tradeGive), want: cloneHand(ui.tradeWant) }) !== "local") { closeTradeSheet(); return; }
     if (state.phase !== "MAIN" || ui.drawerPlayerId !== ap.id) return;
     var bt = detectBankTrade(ap.id, ui.tradeGive, ui.tradeWant);
     if (!bt || !hasCost(ap.resources, ui.tradeGive)) return;
@@ -3259,7 +3833,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function acceptOpenTrade(responderId) {
-    if (!state.openTrade || state.phase !== "MAIN" || rtc.role === "viewer") return;
+    if (!state.openTrade || state.phase !== "MAIN") return;
+    if (gateActor(responderId, { type: "acceptTrade" }) !== "local") return;
     var creator = getPlayer(state.openTrade.fromId);
     var responder = getPlayer(responderId);
     if (!creator || !responder || creator.id === responder.id) return;
@@ -3280,7 +3855,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function rejectOpenTrade(responderId) {
-    if (!state.openTrade || rtc.role === "viewer") return;
+    if (!state.openTrade) return;
+    if (gateActor(responderId, { type: "rejectTrade" }) !== "local") return;
     if (state.openTrade.rejectedBy.indexOf(responderId) === -1) state.openTrade.rejectedBy.push(responderId);
     state.openTrade.counters = state.openTrade.counters.filter(function (c) { return c.fromId !== responderId; });
     addLog(playerName(responderId) + " declined the trade.");
@@ -3291,6 +3867,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function submitCounterOffer() {
     if (!state.openTrade) return;
     var pid = ui.drawerPlayerId;
+    if (gateActor(pid, { type: "counterTrade", give: cloneHand(ui.tradeGive), want: cloneHand(ui.tradeWant) }) !== "local") { closeTradeSheet(); return; }
     var p = getPlayer(pid);
     if (!p || pid === state.openTrade.fromId) return;
     if (totalCards(ui.tradeGive) < 1 || totalCards(ui.tradeWant) < 1 || hasOverlap(ui.tradeGive, ui.tradeWant)) return;
@@ -3305,7 +3882,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function acceptCounterOffer(counterFromId) {
-    if (!state.openTrade || state.phase !== "MAIN" || rtc.role === "viewer") return;
+    if (!state.openTrade || state.phase !== "MAIN") return;
+    if (gateActor(activePlayer().id, { type: "acceptCounter", counterFromId: counterFromId }) !== "local") return;
     var creator = getPlayer(state.openTrade.fromId);
     var counter = null;
     for (var i = 0; i < state.openTrade.counters.length; i++) {
@@ -3330,7 +3908,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function declineCounterOffer(counterFromId) {
-    if (!state.openTrade || rtc.role === "viewer") return;
+    if (!state.openTrade) return;
+    if (gateActor(activePlayer().id, { type: "declineCounter", counterFromId: counterFromId }) !== "local") return;
     state.openTrade.counters = state.openTrade.counters.filter(function (c) { return c.fromId !== counterFromId; });
     addLog(activePlayer().name + " declined " + playerName(counterFromId) + "'s restructured deal.");
     saveState(); renderAll();
@@ -3419,14 +3998,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var isTurn = (i === state.turnIndex);
       var isView = (ui.drawerPlayerId === p.id);
       var vp = calcPublicVP(p.id);
-      var cards = totalCards(p.resources);
+      var cards = canViewHand(p.id) ? totalCards(p.resources)
+        : (typeof p.resourceCount === "number" ? p.resourceCount : totalCards(p.resources));
       var discardNeed = 0;
       for (var d = 0; d < state.discardQueue.length; d++) {
         if (state.discardQueue[d].playerId === p.id) discardNeed = state.discardQueue[d].needed;
       }
       html += '<div class="sb-card' + (isTurn ? " active-turn" : "") + (isView ? " viewing" : "") + '" data-open-hand="' + p.id + '">';
       html += '<div class="sb-top">';
-      html += '<div class="sb-name"><span class="turn-dot" style="background:' + colorHex(p.color) + '"></span>' + esc(p.name) + '</div>';
+      html += '<div class="sb-name"><span class="turn-dot" style="background:' + colorHex(p.color) + '"></span>' + esc(p.name) +
+        (sync.room && sync.mySlot === p.id ? ' (you)' : '') +
+        (sync.room && isBotSlot(p.id) ? ' 🤖' : '') + '</div>';
       html += '<div class="sb-vp">' + vp + ' VP</div></div>';
       html += '<div class="sb-meta"><span>🃏' + cards + ' · ⚔' + p.knightsPlayed + '</span><span>🏠' + p.settlementsLeft + ' 🏙' + p.citiesLeft + ' 🛣' + p.roadsLeft + '</span></div>';
       var badges = "";
@@ -3441,8 +4023,16 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function renderBanners() {
     var html = "";
-    if (rtc.role === "viewer") {
-      html += '<div class="ctx-banner viewer-bar"><span>' + (sync.received ? "👁 Live Viewer — Mirroring Host Board" : "👁 Viewer — Waiting for host board (board below is NOT the host's yet)") + '</span><span>' + (sync.received ? (rtc.viewerConnected ? "Connected" : "Reconnecting…") : "Waiting…") + '</span></div>';
+    if (sync.room) {
+      var lobbyLabel = !sync.received && rtc.role === "viewer"
+        ? "👁 Waiting for host board (board below is NOT the host's yet)"
+        : !lobbyStarted()
+          ? "⏳ Lobby " + claimedCount() + "/" + (sync.lobby ? sync.lobby.size : "?") + " — waiting to start"
+          : rtc.role === "host" ? "🎮 Hosting — you are " + playerName(0)
+          : sync.mySlot !== null ? "🎮 You are " + playerName(sync.mySlot)
+          : "👁 Spectator — read-only";
+      html += '<div class="ctx-banner viewer-bar"><span>' + esc(lobbyLabel) + '</span><span>' +
+        esc(sync.lobby ? lobbyRosterText() : "") + '</span></div>';
     }
     if (state.phase === "MOVE_ROBBER") {
       html += '<div class="ctx-banner robber"><span>🚨 MOVE ROBBER — Tap any highlighted hex to block it</span></div>';
@@ -3471,7 +4061,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
       html += '<div class="ctx-banner trade">';
       html += '<div><strong>⇄ ' + esc(creator.name) + ':</strong> Gives ' + formatBundle(ot.give) + ' for ' + formatBundle(ot.want) + '</div>';
-      html += '<div class="trade-pills">' + pills + (rtc.role !== "viewer" ? '<button type="button" id="cancelTradeBannerBtn" class="btn-ghost" style="padding:2px 7px; font-size:11px;">Cancel</button>' : '') + '</div>';
+      html += '<div class="trade-pills">' + pills + (canActFor(ot.fromId) ? '<button type="button" id="cancelTradeBannerBtn" class="btn-ghost" style="padding:2px 7px; font-size:11px;">Cancel</button>' : '') + '</div>';
       html += '</div>';
     }
     $("bannerStack").innerHTML = html;
@@ -3516,9 +4106,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function renderMapTurnWidget(d1Override, d2Override, rolling, pop) {
     var w = $("mapTurnWidget");
     if (!w || !state) return;
-    if (rtc.role === "viewer") {
+    if (sync.room && !canActFor(activePlayer().id)) {
       var vBadge = state.lastRoll ? ('<div class="mini-dice-badge">' + dieSvg(state.lastRoll.d1, "") + dieSvg(state.lastRoll.d2, "") + '<span>' + state.lastRoll.total + '</span></div>') : "";
-      w.innerHTML = vBadge + '<div class="phase-corner-pill">👁 ' + esc(phaseLabel()) + '</div>';
+      var waitingFor = !lobbyStarted() ? "Lobby waiting" : ("Waiting for " + activePlayer().name);
+      w.innerHTML = vBadge + '<div class="phase-corner-pill">' + esc(waitingFor) + ' · ' + esc(phaseLabel()) + '</div>';
       return;
     }
     if (state.phase === "PRE_ROLL" || rolling) {
@@ -3602,7 +4193,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var pts = corners.map(function (c) { return c.x.toFixed(1) + "," + c.y.toFixed(1); }).join(" ");
       defs += '<clipPath id="hc-' + i + '"><polygon points="' + pts + '"/></clipPath>';
       var isRobber = (i === b.robberHex);
-      var isRobberTarget = (rtc.role !== "viewer" && state.phase === "MOVE_ROBBER" && !isRobber);
+      var isRobberTarget = (canActFor(p.id) && state.phase === "MOVE_ROBBER" && !isRobber);
 
       hexLayer += '<g class="' + (isRobberTarget ? "hex-target" : "") + '" data-hex="' + i + '">';
       hexLayer += '<g clip-path="url(#hc-' + i + ')">' + terrainArt(h) + '</g>';
@@ -3641,10 +4232,10 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       portLayer += '<text x="' + pt.x + '" y="' + (pt.y + 4) + '" text-anchor="middle" font-size="10" font-weight="800" fill="#f8fafc">' + lbl + '</text>';
     }
 
-    // Valid Placement Highlights (Host only)
+    // Valid Placement Highlights (only the player who may act)
     var validE = [];
     var validV = [];
-    if (rtc.role !== "viewer") {
+    if (canActFor(p.id)) {
     if ((state.phase === "SETUP_ROUND_1" || state.phase === "SETUP_ROUND_2") && state.setupStep === "ROAD") {
       validE = validRoadEdges(p.id, state.setupLastVertex);
     } else if (state.phase === "MAIN" && (ui.buildMode === "road" || state.freeRoadsLeft > 0)) {
@@ -3716,11 +4307,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     var p = getPlayer(ui.drawerPlayerId);
     if (!p) return;
     $("drawerDot").style.background = colorHex(p.color);
-    $("drawerName").textContent = p.name + " (" + calcTotalVP(p.id) + " VP total)";
+    $("drawerName").textContent = p.name + " (" +
+      (canViewHand(p.id) ? calcTotalVP(p.id) + " VP total" : calcPublicVP(p.id) + " VP public") + ")";
     var body = $("drawerBody");
 
     // Lock screen if needed
-    if (ui.unlockedPlayerId !== p.id && !state.skipPasswords && p.pin) {
+    if (canViewHand(p.id) && ui.unlockedPlayerId !== p.id && !state.skipPasswords && p.pin) {
       body.innerHTML =
         '<div class="lock-box">' +
           '<div style="font-size:30px;">🔒</div>' +
@@ -3738,6 +4330,20 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
 
     var html = "";
+
+    if (!canViewHand(p.id)) {
+      var pubCards = typeof p.resourceCount === "number" ? p.resourceCount : totalCards(p.resources);
+      var pubDev = typeof p.devCount === "number" ? p.devCount : p.devCards.length;
+      body.innerHTML =
+        '<div style="text-align:center;padding:18px 8px;">' +
+        '<div style="font-size:30px;">🔒</div>' +
+        '<div style="font-weight:700;margin:6px 0;">' + esc(p.name) + "'s portfolio is private</div>" +
+        '<div style="font-size:13px;color:var(--muted);">🃏 ' + pubCards + ' resource cards · 🎴 ' + pubDev +
+        ' dev cards · ⚔ ' + p.knightsPlayed + ' knights<br>🏠 ' + p.settlementsLeft +
+        ' 🏙 ' + p.citiesLeft + ' 🛣 ' + p.roadsLeft + ' pieces left · ' +
+        calcPublicVP(p.id) + ' public VP</div></div>';
+      return;
+    }
 
     // Private Notices
     if (p.notices.length > 0) {
@@ -3758,7 +4364,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       html += '<div class="res-icon">' + RES_META[r].icon + '</div>';
       html += '<div class="res-name">' + RES_META[r].name + '</div>';
       html += '<div class="res-qty">' + qty + '</div>';
-      if (rtc.role !== "viewer" && state.phase === "DISCARD" && discardNeed > 0) {
+      if (canActFor(p.id) && state.phase === "DISCARD" && discardNeed > 0) {
         html += '<button type="button" class="discard-btn" data-discard="' + r + '"' + (qty <= 0 ? " disabled" : "") + '>−1</button>';
       }
       html += '</div>';
@@ -3766,8 +4372,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     html += '</div></div>';
 
     // Turn-Only Open Player Trade & Counter-Offer Handling
-    if (rtc.role !== "viewer" && state.phase === "MAIN") {
-      if (isMyTurn) {
+    if (state.phase === "MAIN" && lobbyStartedOrOffline()) {
+      if (isMyTurn && canActFor(p.id)) {
         html += '<button type="button" id="openTradeBtn" class="btn-primary" style="width:100%; padding:10px;">⇄ Trade (Players / Bank)</button>';
         if (state.openTrade && state.openTrade.fromId === p.id) {
           var ot = state.openTrade;
@@ -3797,7 +4403,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         if (state.openTrade) {
           var ot2 = state.openTrade;
           var creator = getPlayer(ot2.fromId);
-          var canAccept = hasCost(p.resources, ot2.want) && hasCost(creator.resources, ot2.give);
+          var canAccept = hasCost(p.resources, ot2.want) &&
+            (canViewHand(creator.id) ? hasCost(creator.resources, ot2.give) : true);
           html += '<div class="trade-card">';
           html += '<div><strong>⇄ ' + esc(creator.name) + ' offers:</strong> You get ' + formatBundle(ot2.give) + ' · You give ' + formatBundle(ot2.want) + '</div>';
           if (!canAccept) html += '<div style="font-size:11px; color:#fca5a5;">Insufficient resources to accept as-is.</div>';
@@ -3813,16 +4420,17 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     }
 
     // Build Actions (Active Player in MAIN)
-    if (rtc.role !== "viewer" && isMyTurn && state.phase === "MAIN") {
+    if (canActFor(p.id) && isMyTurn && state.phase === "MAIN") {
       html += '<div><div class="sec-label">Build &amp; Buy</div><div class="build-grid">';
       var canRoad = p.roadsLeft > 0 && hasCost(p.resources, BUILD_COSTS.road) && validRoadEdges(p.id, null).length > 0;
       var canSettle = p.settlementsLeft > 0 && hasCost(p.resources, BUILD_COSTS.settlement) && validSettlementVertices(p.id, false).length > 0;
       var canCity = p.citiesLeft > 0 && hasCost(p.resources, BUILD_COSTS.city) && validCityVertices(p.id).length > 0;
-      var canDev = state.devDeck.length > 0 && hasCost(p.resources, BUILD_COSTS.dev);
+      var deckCount = typeof state.devDeckCount === "number" ? state.devDeckCount : state.devDeck.length;
+      var canDev = deckCount > 0 && hasCost(p.resources, BUILD_COSTS.dev);
       html += '<button type="button" class="build-btn" data-build="road"' + (canRoad ? "" : " disabled") + '><span class="b-title">🛣 Road (' + p.roadsLeft + ')</span><span class="b-cost">🪵1 🧱1</span></button>';
       html += '<button type="button" class="build-btn" data-build="settlement"' + (canSettle ? "" : " disabled") + '><span class="b-title">🏠 Settlement (' + p.settlementsLeft + ')</span><span class="b-cost">🪵1 🧱1 🐑1 🌾1</span></button>';
       html += '<button type="button" class="build-btn" data-build="city"' + (canCity ? "" : " disabled") + '><span class="b-title">🏙 City (' + p.citiesLeft + ')</span><span class="b-cost">🌾2 🪨3</span></button>';
-      html += '<button type="button" class="build-btn" id="buyDevBtn"' + (canDev ? "" : " disabled") + '><span class="b-title">🃏 Dev Card (' + state.devDeck.length + ')</span><span class="b-cost">🐑1 🌾1 🪨1</span></button>';
+      html += '<button type="button" class="build-btn" id="buyDevBtn"' + (canDev ? "" : " disabled") + '><span class="b-title">🃏 Dev Card (' + deckCount + ')</span><span class="b-cost">🐑1 🌾1 🪨1</span></button>';
       html += '</div></div>';
     }
 
@@ -3834,7 +4442,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       html += '<div class="dev-list">';
       for (var k = 0; k < p.devCards.length; k++) {
         var dc = p.devCards[k];
-        var playable = rtc.role !== "viewer" && isMyTurn && dc.type !== "vp" && !state.playedDevThisTurn && dc.boughtTurn < state.turnNumber &&
+        var playable = canActFor(p.id) && isMyTurn && dc.type !== "vp" && !state.playedDevThisTurn && dc.boughtTurn < state.turnNumber &&
           (state.phase === "MAIN" || (state.phase === "PRE_ROLL" && dc.type === "knight"));
         html += '<div class="dev-item"><div><div class="dev-meta">' + esc(DEV_NAMES[dc.type]) + '</div>';
         html += '<div class="dev-sub">' + (dc.type === "vp" ? "Auto-counted toward 10 VP" : (dc.boughtTurn === state.turnNumber ? "Bought this turn" : "Ready to play")) + '</div></div>';
@@ -3917,14 +4525,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function showMenuModal() {
-    var logs = state.log.map(function (l) { return '<div class="log-entry">' + esc(l) + '</div>'; }).join("");
+    var logs = (sync.room ? sanitizePublicLog(state.log) : state.log)
+      .map(function (l) { return '<div class="log-entry">' + esc(l) + '</div>'; }).join("");
     openModal(
       '<h3 class="modal-title">Game Menu</h3>' +
       '<div class="sec-label">Activity Log</div>' +
       '<div class="log-list">' + (logs || "No events yet.") + '</div>' +
       '<div style="display:flex; flex-direction:column; gap:8px;">' +
         (rtc.role === "viewer"
-          ? '<button type="button" id="exitViewerBtn" class="btn-danger">Disconnect Live Viewer</button>'
+          ? '<button type="button" id="exitViewerBtn" class="btn-danger">Disconnect from Lobby</button>'
           : '<button type="button" id="reshuffleAskBtn" class="btn-gold">Reshuffle Board (Keep Players)</button>' +
             '<div id="reshuffleConfirm" class="confirm-inline hidden"><span>Reset board &amp; progress with same players?</span><div style="display:flex; gap:8px;"><button type="button" id="reshuffleYesBtn" class="btn-danger" style="flex:1;">Yes, Reshuffle</button><button type="button" id="reshuffleNoBtn" class="btn-ghost" style="flex:1;">Cancel</button></div></div>' +
             '<button type="button" id="newGameAskBtn" class="btn-danger">New Game (Setup Screen)</button>' +
@@ -3975,6 +4584,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   }
 
   function renderAll() {
+    if (state && sync.room && state.phase === "STEAL" && canActFor(activePlayer().id) &&
+        rtc.role === "viewer" && !syncModalOpen()) {
+      var mb = $("modalBackdrop");
+      if (mb && mb.classList.contains("hidden")) setTimeout(showStealModal, 50);
+    }
     if (!state) {
       $("setupScreen").classList.remove("hidden");
       $("gameScreen").classList.add("hidden");
@@ -4061,7 +4675,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     $("bannerStack").addEventListener("click", function (ev) {
       if (ev.target.id === "cancelBuildBtn") { ui.buildMode = null; renderAll(); }
       if (ev.target.id === "cancelTradeBannerBtn") {
-        if (state && state.openTrade && rtc.role !== "viewer") {
+        if (state && state.openTrade &&
+            gateActor(state.openTrade.fromId, { type: "cancelTrade" }) === "local") {
           state.openTrade = null;
           addLog("Open trade offer cancelled.");
           saveState(); renderAll();
@@ -4100,13 +4715,20 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       }
       if (btn.id === "clearNoticesBtn") {
         var pl = getPlayer(ui.drawerPlayerId);
-        if (pl) { pl.notices = []; saveState(); renderDrawer(); }
+        if (pl && gateActor(pl.id, { type: "clearNotices" }) === "local") {
+          pl.notices = []; saveState(); renderDrawer();
+        }
         return;
       }
       var disc = btn.getAttribute("data-discard");
       if (disc) { onDiscardOne(ui.drawerPlayerId, disc); return; }
       if (btn.id === "openTradeBtn") { openTradeSheet("create"); return; }
-      if (btn.id === "cancelMyTradeBtn") { state.openTrade = null; saveState(); renderAll(); return; }
+      if (btn.id === "cancelMyTradeBtn") {
+        if (state.openTrade && gateActor(state.openTrade.fromId, { type: "cancelTrade" }) === "local") {
+          state.openTrade = null; saveState(); renderAll();
+        }
+        return;
+      }
       if (btn.id === "acceptTradeBtn") { acceptOpenTrade(ui.drawerPlayerId); return; }
       if (btn.id === "rejectTradeBtn") { rejectOpenTrade(ui.drawerPlayerId); return; }
       if (btn.id === "restructureTradeBtn") { openTradeSheet("counter"); return; }
@@ -4170,6 +4792,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         return;
       }
       if (btn.id === "exitViewerBtn") { disconnectViewerMode(); return; }
+      if (btn.id === "hostStartLobbyBtn") { hostStartLobby(); renderSyncModal(); return; }
+      var claimSlotAttr = btn.getAttribute("data-claim-slot");
+      if (claimSlotAttr !== null) { claimSlot(Number(claimSlotAttr)); return; }
       if (btn.id === "reshuffleAskBtn") { $("reshuffleConfirm").classList.remove("hidden"); return; }
       if (btn.id === "reshuffleNoBtn") { $("reshuffleConfirm").classList.add("hidden"); return; }
       if (btn.id === "reshuffleYesBtn") {
