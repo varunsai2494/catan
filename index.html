@@ -669,6 +669,14 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 }
 .tap-card .tc-i { font-size: 18px; }
 .tap-card .tc-q { font-size: 11px; color: var(--gold); font-weight: 800; }
+.tap-card .tc-rate { font-size: 10px; font-weight: 900; padding: 1px 6px; border-radius: 999px;
+  background: rgba(16,185,129,0.18); border: 1px solid rgba(16,185,129,0.5); color: #6ee7b7; }
+.tap-card.selected { border-color: var(--gold); background: rgba(245,185,66,0.12); }
+.tap-card:disabled { opacity: 0.38; }
+.trade-entry { display: flex; gap: 8px; width: 100%; }
+.trade-entry button { flex: 1; padding: 11px 6px; font-size: 13px; }
+.bank-status { font-size: 12px; font-weight: 800; text-align: center; margin: 2px 0 10px; color: var(--sky); }
+.bank-status.ready { color: #6ee7b7; }
 
 /* Modals (Menu, Steal, Dev Picker, Victory; no logs view) */
 .modal-backdrop {
@@ -1818,7 +1826,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 <div id="tradeSheetBackdrop"></div>
 <aside id="tradeSheet" aria-label="Trade Builder">
   <div style="display:flex; align-items:center; justify-content:space-between;">
-    <strong id="tradeSheetTitle" style="font-size:15px;">Trade (Players / Bank)</strong>
+    <strong id="tradeSheetTitle" style="font-size:15px;">Trade</strong>
     <button type="button" id="closeTradeSheetBtn" class="btn-ghost" style="padding:4px 10px; font-size:12px;">Close</button>
   </div>
   <div id="tradeSheetContent"></div>
@@ -1834,7 +1842,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v78"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v79"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -3037,7 +3045,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     isRolling: false,
     glowNumber: null,
     robberHop: false,
-    tradeMode: null,        // null | 'create' | 'counter'
+    tradeMode: null,        // null | 'bank' | 'player' | 'counter'
     tradeGive: emptyHand(),
     tradeWant: emptyHand(),
     discardSelection: null, // {pid, cards:emptyHand()} local selection, never synced
@@ -7131,7 +7139,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   function openTradeSheet(mode) {
     if (sync.room && !canViewHand(ui.drawerPlayerId)) { showToast("Only your own portfolio."); return; }
     if (sync.room && !lobbyStarted()) { showToast("Lobby not started yet."); return; }
-    ui.tradeMode = mode; // 'create' or 'counter'
+    if (mode === "create") mode = "player"; // legacy alias
+    ui.tradeMode = mode; // 'bank', 'player' or 'counter'
     if (mode === "counter" && state.openTrade) {
       // Pre-fill from responder's perspective: responder gives what creator wanted, wants what creator offered
       var responder = getPlayer(ui.drawerPlayerId);
@@ -7986,7 +7995,12 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   function renderBottomDock() {
     var html = "";
+    // Lobby: bottom section is just your own view; other players are
+    // reached via the top player tiles (scoreboard). Spectators (no
+    // slot) keep all pills. Offline pass-and-play keeps all pills.
+    var ownOnly = !!(sync.room && sync.mySlot !== null && sync.mySlot !== undefined);
     for (var i = 0; i < state.players.length; i++) {
+      if (ownOnly && state.players[i].id !== sync.mySlot) continue;
       var p = state.players[i];
       var isTurn = (i === state.turnIndex);
       var isOpen = (ui.drawerPlayerId === p.id);
@@ -8844,7 +8858,9 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     // Turn-Only Open Player Trade & Counter-Offer Handling
     if (state.phase === "MAIN" && lobbyStartedOrOffline()) {
       if (isMyTurn && canActFor(p.id)) {
-        html += '<button type="button" id="openTradeBtn" class="btn-primary" style="width:100%; padding:10px;">⇄ Trade (Players / Bank)</button>';
+        html += '<div class="trade-entry">' +
+          '<button type="button" id="openBankTradeBtn" class="btn-emerald">🏦 Trade with Bank</button>' +
+          '<button type="button" id="openPlayerTradeBtn" class="btn-primary">⇄ Trade with Player</button></div>';
         if (state.openTrade && state.openTrade.fromId === p.id) {
           var ot = state.openTrade;
           html += '<div class="trade-card">';
@@ -8932,65 +8948,114 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     body.innerHTML = html;
   }
 
-  /* ---------- Rendering: Unified Tap-to-Add Trade Bottom Sheet ---------- */
+  /* ---------- Rendering: Trade Bottom Sheet (Bank | Player) ---------- */
+  // Bank credits earned by the current give bundle (whole ratio bundles).
+  function bankCredits(pid, give) {
+    var rates = getPlayerPortRates(pid), credits = 0;
+    RESOURCES.forEach(function (r) { credits += Math.floor((give[r] || 0) / rates[r]); });
+    return credits;
+  }
+  // If give bundles were removed, trim receive picks down to credits.
+  function trimBankWant(pid) {
+    var excess = totalCards(ui.tradeWant) - bankCredits(pid, ui.tradeGive);
+    for (var i = RESOURCES.length - 1; i >= 0 && excess > 0; i--) {
+      var r = RESOURCES[i], cut = Math.min(ui.tradeWant[r] || 0, excess);
+      ui.tradeWant[r] -= cut; excess -= cut;
+    }
+  }
+
   function renderTradeSheet() {
     if (!ui.tradeMode) return;
     var p = getPlayer(ui.drawerPlayerId);
     if (!p) return;
     var isCounter = (ui.tradeMode === "counter");
-    $("tradeSheetTitle").textContent = isCounter ? "Restructure Deal" : "Trade (Players / Bank)";
+    var isBank = (ui.tradeMode === "bank");
+    var rates = getPlayerPortRates(p.id);
+    if (isBank) trimBankWant(p.id);
+    var credits = isBank ? bankCredits(p.id, ui.tradeGive) : 0;
+    var wantTotal = totalCards(ui.tradeWant);
+    $("tradeSheetTitle").textContent = isCounter ? "Restructure Deal"
+      : isBank ? "🏦 Trade with Bank" : "⇄ Trade with Player";
 
     var giveChips = "", wantChips = "";
     for (var i = 0; i < RESOURCES.length; i++) {
       var r = RESOURCES[i];
-      if (ui.tradeGive[r] > 0) giveChips += '<button type="button" class="t-chip give" data-rem-give="' + r + '">' + RES_META[r].icon + '×' + ui.tradeGive[r] + ' ✕</button>';
+      if (ui.tradeGive[r] > 0) giveChips += '<button type="button" class="t-chip give" data-rem-give="' + r + '" title="Remove ' +
+        (isBank ? rates[r] : 1) + '">' + RES_META[r].icon + '×' + ui.tradeGive[r] + ' ✕</button>';
       if (ui.tradeWant[r] > 0) wantChips += '<button type="button" class="t-chip" data-rem-want="' + r + '">' + RES_META[r].icon + '×' + ui.tradeWant[r] + ' ✕</button>';
     }
-    if (!giveChips) giveChips = '<span style="font-size:11px; color:var(--muted);">Tap your cards below</span>';
-    if (!wantChips) wantChips = '<span style="font-size:11px; color:var(--muted);">Tap request row</span>';
+    if (!giveChips) giveChips = '<span style="font-size:11px; color:var(--muted);">' +
+      (isBank ? "Tap a resource — adds a full ratio bundle" : "Tap your cards below") + '</span>';
+    if (!wantChips) wantChips = '<span style="font-size:11px; color:var(--muted);">' +
+      (isBank ? "Pick what to receive" : "Tap request row") + '</span>';
 
     var html = '<div class="trade-strip">';
     html += '<div class="strip-side"><div class="strip-lbl">YOU GIVE</div><div class="chip-wrap">' + giveChips + '</div></div>';
     html += '<div style="font-size:18px; color:var(--sky); font-weight:800;">⇄</div>';
-    html += '<div class="strip-side"><div class="strip-lbl">YOU WANT</div><div class="chip-wrap">' + wantChips + '</div></div>';
+    html += '<div class="strip-side"><div class="strip-lbl">' + (isBank ? "YOU RECEIVE" : "YOU WANT") +
+      '</div><div class="chip-wrap">' + wantChips + '</div></div>';
     html += '</div>';
 
-    // Row 1: Your Hand (tap to give)
-    html += '<div class="sec-label">Your Hand (tap to give)</div><div class="tap-row">';
+    if (isBank) {
+      var ready = credits > 0 && wantTotal === credits;
+      html += '<div class="bank-status' + (ready ? " ready" : "") + '">' +
+        (credits === 0 ? "Tap a resource below to give a full bundle at your rate"
+          : ready ? "Ready: give " + totalCards(ui.tradeGive) + " → receive " + wantTotal
+          : "Credits earned: " + credits + " · receiving " + wantTotal +
+            " — pick " + (credits - wantTotal) + " more") + '</div>';
+    }
+
+    // Row 1: Your Hand (tap to give; bank adds a whole ratio bundle)
+    html += '<div class="sec-label">' + (isBank ? "Give to bank (tap adds your rate)" : "Your Hand (tap to give)") +
+      '</div><div class="tap-row">';
     for (var g = 0; g < RESOURCES.length; g++) {
       var gr = RESOURCES[g];
       var rem = (p.resources[gr] || 0) - (ui.tradeGive[gr] || 0);
-      html += '<button type="button" class="tap-card" data-add-give="' + gr + '"' + (rem <= 0 ? " disabled" : "") + '>';
-      html += '<span class="tc-i">' + RES_META[gr].icon + '</span><span>' + RES_META[gr].name + '</span><span class="tc-q">' + rem + ' left</span></button>';
+      var step = isBank ? rates[gr] : 1;
+      html += '<button type="button" class="tap-card' + (ui.tradeGive[gr] > 0 ? " selected" : "") +
+        '" data-add-give="' + gr + '"' + (rem < step ? " disabled" : "") + '>';
+      html += '<span class="tc-i">' + RES_META[gr].icon + '</span><span>' + RES_META[gr].name + '</span>';
+      if (isBank) html += '<span class="tc-rate">' + rates[gr] + ':1 · tap +' + rates[gr] + '</span>';
+      html += '<span class="tc-q">' + (ui.tradeGive[gr] > 0 ? "giving " + ui.tradeGive[gr] + " · " : "") +
+        rem + ' left</span></button>';
     }
     html += '</div>';
 
-    // Row 2: Request (tap to want)
-    html += '<div class="sec-label">Request (tap to want)</div><div class="tap-row">';
+    // Row 2: Receive / Request (tap to want; bank capped at credits)
+    html += '<div class="sec-label">' + (isBank ? "Receive from bank (1 per credit)" : "Request (tap to want)") +
+      '</div><div class="tap-row">';
     for (var w = 0; w < RESOURCES.length; w++) {
       var wr = RESOURCES[w];
-      html += '<button type="button" class="tap-card" data-add-want="' + wr + '">';
-      html += '<span class="tc-i">' + RES_META[wr].icon + '</span><span>' + RES_META[wr].name + '</span><span class="tc-q">+1</span></button>';
+      var wantDisabled = isBank && ((ui.tradeGive[wr] || 0) > 0 || wantTotal >= credits);
+      html += '<button type="button" class="tap-card' + (ui.tradeWant[wr] > 0 ? " selected" : "") +
+        '" data-add-want="' + wr + '"' + (wantDisabled ? " disabled" : "") + '>';
+      html += '<span class="tc-i">' + RES_META[wr].icon + '</span><span>' + RES_META[wr].name + '</span>' +
+        '<span class="tc-q">' + (ui.tradeWant[wr] > 0 ? "×" + ui.tradeWant[wr] + " · " : "") + '+1</span></button>';
     }
     html += '</div>';
 
     var validPlayerTrade = totalCards(ui.tradeGive) >= 1 && totalCards(ui.tradeWant) >= 1 && !hasOverlap(ui.tradeGive, ui.tradeWant);
-    var bt = !isCounter ? detectBankTrade(p.id, ui.tradeGive, ui.tradeWant) : null;
+    var bt = isBank ? detectBankTrade(p.id, ui.tradeGive, ui.tradeWant) : null;
 
     html += '<div style="display:flex; gap:8px;">';
     if (isCounter) {
       html += '<button type="button" id="submitCounterBtn" class="btn-gold" style="flex:1; padding:11px;"' + (validPlayerTrade ? "" : " disabled") + '>Send Restructured Deal</button>';
+    } else if (isBank) {
+      html += '<button type="button" id="clearTradeBtn" class="btn-ghost" style="padding:11px 14px;">Clear</button>';
+      html += '<button type="button" id="submitBankTradeBtn" class="btn-emerald" style="flex:1; padding:11px;"' +
+        (bt && hasCost(p.resources, bt.give) ? "" : " disabled") + '>' +
+        (bt ? ("Review Bank Trade (" + bt.giveTotal + "→" + bt.wantTotal + ")…") : "Trade with Bank") + '</button>';
     } else {
-      html += '<button type="button" id="submitOpenTradeBtn" class="btn-primary" style="flex:1; padding:11px;"' + (validPlayerTrade ? "" : " disabled") + '>Review Offer…</button>';
-      var bankRates = getPlayerPortRates(p.id);
-      html += '<button type="button" id="submitBankTradeBtn" class="btn-emerald" style="flex:1; padding:11px;"' + (bt ? "" : " disabled") + '>' +
-        (bt ? ("Review Bank (" + bt.giveTotal + "→" + bt.wantTotal + ")…") : "Bank Trade") + '</button>';
+      html += '<button type="button" id="clearTradeBtn" class="btn-ghost" style="padding:11px 14px;">Clear</button>';
+      html += '<button type="button" id="submitOpenTradeBtn" class="btn-primary" style="flex:1; padding:11px;"' + (validPlayerTrade ? "" : " disabled") + '>Review Player Offer…</button>';
     }
     html += '</div>';
-    if (!isCounter) {
-      html += '<div style="font-size:11px; color:var(--muted); margin-top:8px; text-align:center;">Bank rates: ' +
-        RESOURCES.map(function (r) { return RES_META[r].icon + " " + bankRates[r] + ":1"; }).join(" · ") +
-        '<br>Give any whole multiple of a rate (e.g. 8 at 4:1 → 2 cards); mixed bundles add up.</div>';
+    if (isBank) {
+      html += '<div style="font-size:11px; color:var(--muted); margin-top:8px; text-align:center;">Your rates: ' +
+        RESOURCES.map(function (r) { return RES_META[r].icon + " " + rates[r] + ":1"; }).join(" · ") +
+        '<br>4:1 default · 3:1 generic port · 2:1 specific port. Tap again for another bundle (multiples OK); tap a give chip to remove one bundle.</div>';
+    } else if (!isCounter) {
+      html += '<div style="font-size:11px; color:var(--muted); margin-top:8px; text-align:center;">Any opponent can accept or counter; nothing changes hands until you confirm the deal.</div>';
     }
     $("tradeSheetContent").innerHTML = html;
   }
@@ -9450,7 +9515,8 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
       var dMinus = btn.getAttribute("data-discard-minus");
       if (dMinus) { adjustDiscardSelection(ui.drawerPlayerId, dMinus, -1); return; }
       if (btn.id === "confirmDiscardBtn") { confirmDiscardSelection(ui.drawerPlayerId); return; }
-      if (btn.id === "openTradeBtn") { openTradeSheet("create"); return; }
+      if (btn.id === "openBankTradeBtn") { openTradeSheet("bank"); return; }
+      if (btn.id === "openPlayerTradeBtn") { openTradeSheet("player"); return; }
       if (btn.id === "cancelMyTradeBtn") { cancelOpenTradeWithConfirm(); return; }
       if (btn.id === "acceptTradeBtn") { acceptOpenTrade(ui.drawerPlayerId); return; }
       if (btn.id === "rejectTradeBtn") { rejectOpenTrade(ui.drawerPlayerId); return; }
@@ -9469,23 +9535,46 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
     $("closeTradeSheetBtn").addEventListener("click", closeTradeSheet);
     $("tradeSheetContent").addEventListener("click", function (ev) {
       var btn = ev.target.closest("button");
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
+      var p = getPlayer(ui.drawerPlayerId);
+      var isBank = (ui.tradeMode === "bank");
+      var rates = p ? getPlayerPortRates(p.id) : null;
       var ag = btn.getAttribute("data-add-give");
       if (ag) {
-        ui.tradeGive[ag]++;
+        if (isBank) {
+          // Auto-increment by the applicable ratio; validate hand.
+          if (!p || (p.resources[ag] || 0) - (ui.tradeGive[ag] || 0) < rates[ag]) return;
+          ui.tradeGive[ag] += rates[ag];
+        } else {
+          if (p && (ui.tradeGive[ag] || 0) >= (p.resources[ag] || 0)) return;
+          ui.tradeGive[ag]++;
+        }
         ui.tradeWant[ag] = 0; // auto prevent overlap
+        if (isBank) trimBankWant(p.id);
         renderTradeSheet(); return;
       }
       var aw = btn.getAttribute("data-add-want");
       if (aw) {
+        if (isBank) {
+          if (!p || (ui.tradeGive[aw] || 0) > 0) return;
+          if (totalCards(ui.tradeWant) >= bankCredits(p.id, ui.tradeGive)) return;
+        }
         ui.tradeWant[aw]++;
-        ui.tradeGive[aw] = 0; // auto prevent overlap
+        if (!isBank) ui.tradeGive[aw] = 0; // auto prevent overlap
         renderTradeSheet(); return;
       }
       var rg = btn.getAttribute("data-rem-give");
-      if (rg) { ui.tradeGive[rg] = Math.max(0, ui.tradeGive[rg] - 1); renderTradeSheet(); return; }
+      if (rg) {
+        ui.tradeGive[rg] = Math.max(0, ui.tradeGive[rg] - (isBank && rates ? rates[rg] : 1));
+        if (isBank && p) trimBankWant(p.id);
+        renderTradeSheet(); return;
+      }
       var rw = btn.getAttribute("data-rem-want");
       if (rw) { ui.tradeWant[rw] = Math.max(0, ui.tradeWant[rw] - 1); renderTradeSheet(); return; }
+      if (btn.id === "clearTradeBtn") {
+        ui.tradeGive = emptyHand(); ui.tradeWant = emptyHand();
+        renderTradeSheet(); return;
+      }
       if (btn.id === "submitOpenTradeBtn") { submitOpenTrade(); return; }
       if (btn.id === "submitBankTradeBtn") { submitBankTrade(); return; }
       if (btn.id === "submitCounterBtn") { submitCounterOffer(); }
