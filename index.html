@@ -253,24 +253,63 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .status-pill.declined { background: rgba(239,68,68,0.2); color: #fca5a5; border-color: rgba(239,68,68,0.45); }
 .status-pill.countered { background: rgba(245,185,66,0.22); color: #fde68a; border-color: rgba(245,185,66,0.45); }
 
-/* Board Stage */
+/* Board Stage: fixed square map window, full screen width on phones.
+   The map has its OWN localized zoom/pan inside this window only --
+   pinch, wheel, drag, +/- buttons; reset restores 1:1.
+   Page/UI never zooms. */
 .board-stage {
-  position: relative; flex: 1; min-height: 0; width: 100%;
-  display: flex; align-items: center; justify-content: center; overflow: hidden;
-  padding-top: 56px;
+  position: relative; flex: none; width: 100%;
+  display: flex; align-items: flex-start; justify-content: center; overflow: hidden;
+  padding-top: 58px;
   background:
     radial-gradient(ellipse 90% 75% at 50% 46%, rgba(110,155,185,0.26), rgba(0,0,0,0) 62%),
     linear-gradient(180deg, #2c546e 0%, #21455e 42%, #16334a 100%);
 }
+#mapWindow {
+  position: relative; flex: none; overflow: hidden;
+  /* Square, as wide as the screen allows; capped by viewport height
+     (minus top bar/scoreboard/dock/action bar) so it never pushes
+     controls off-screen on short/desktop windows. */
+  width: min(100vw, calc(100dvh - 252px), 760px);
+  min-width: min(100vw, 300px);
+  aspect-ratio: 1 / 1;
+  border-top: 1px solid rgba(255,255,255,0.14);
+  border-bottom: 1px solid rgba(255,255,255,0.14);
+  background:
+    radial-gradient(ellipse 95% 90% at 50% 48%, rgba(110,155,185,0.30), rgba(0,0,0,0) 65%),
+    linear-gradient(180deg, #2c546e 0%, #21455e 42%, #16334a 100%);
+  touch-action: none; /* we handle pinch/drag ourselves, map-local only */
+  cursor: grab;
+}
+#mapWindow.map-panning { cursor: grabbing; }
 #boardSvg {
-  /* Lock the 600x580 viewBox aspect: width/height 100% on a tall phone
-     stage let some browsers squeeze the board (distorted hexes, icons
-     and numbers). Size from width, cap by stage height, keep ratio. */
-  width: min(100%, 640px);
-  aspect-ratio: 600 / 580; height: auto; max-height: 100%;
-  display: block; margin: auto; flex: none;
+  /* Fill the square window; viewBox 600x580 meet keeps hexes undistorted
+     (small ocean margin top/bottom). Zoom transform is applied here. */
+  width: 100%; height: 100%;
+  display: block; margin: 0; flex: none;
+  transform-origin: 0 0; will-change: transform;
+  touch-action: none;
+}
+.map-zoom-controls {
+  position: absolute; right: 8px; bottom: 8px; z-index: 26;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.map-zoom-controls button {
+  width: 40px; height: 40px; padding: 0; border-radius: 12px;
+  font-size: 19px; font-weight: 800; line-height: 1;
+  background: rgba(9,20,32,0.88); border: 1.5px solid rgba(255,255,255,0.28);
+  color: #e8f1f8; box-shadow: 0 4px 14px rgba(0,0,0,0.45);
   touch-action: manipulation;
 }
+.map-zoom-controls button.map-zoom-reset { font-size: 11px; letter-spacing: .02em; }
+.map-zoom-level {
+  position: absolute; left: 8px; bottom: 8px; z-index: 26;
+  padding: 3px 8px; border-radius: 999px; pointer-events: none;
+  background: rgba(9,20,32,0.78); border: 1px solid rgba(255,255,255,0.22);
+  font-size: 11px; font-weight: 800; color: #cfe3f2;
+  opacity: 0; transition: opacity .25s ease;
+}
+.map-zoom-level.show { opacity: 1; }
 
 /* SVG Board Animations & Interactive Targets */
 .hex-target { cursor: pointer; }
@@ -1701,7 +1740,15 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   <main class="board-stage">
     <section id="scoreboard" aria-label="Public Scoreboard"></section>
-    <svg id="boardSvg" viewBox="0 0 600 580" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div id="mapWindow" aria-label="Game map. Pinch or use the zoom buttons to zoom the map, drag to pan.">
+      <svg id="boardSvg" viewBox="0 0 600 580" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div class="map-zoom-level" id="mapZoomLevel">100%</div>
+      <div class="map-zoom-controls">
+        <button type="button" id="mapZoomInBtn" aria-label="Zoom map in">+</button>
+        <button type="button" id="mapZoomOutBtn" aria-label="Zoom map out">−</button>
+        <button type="button" id="mapZoomResetBtn" class="map-zoom-reset" aria-label="Reset map zoom">1:1</button>
+      </div>
+    </div>
     <div id="mapTurnWidget"></div>
   </main>
 
@@ -1767,7 +1814,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v76"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v77"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
@@ -9211,6 +9258,120 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
         renderAll();
       }
     });
+
+    // ---- Localized map zoom/pan (square window only, v77) ----
+    // Tap building still works: a press that moves <8px (and is not a
+    // pinch) is a tap and falls through to the board click handler;
+    // drags/pinches suppress the synthetic click that follows.
+    (function initMapZoom() {
+      var win = $("mapWindow"), svg = $("boardSvg"), level = $("mapZoomLevel");
+      if (!win || !svg) return;
+      var MIN = 1, MAX = 3.5;
+      var scale = 1, tx = 0, ty = 0;
+      var pointers = {}; // id -> {x,y}
+      var pinchDist = 0, pinchMid = null;
+      var dragMoved = 0, lastX = 0, lastY = 0, suppressUntil = 0;
+      var levelTimer = null;
+      function clampPan() {
+        var w = win.clientWidth, h = win.clientHeight;
+        tx = Math.min(0, Math.max(w - w * scale, tx));
+        ty = Math.min(0, Math.max(h - h * scale, ty));
+        if (scale <= 1) { tx = 0; ty = 0; }
+      }
+      function apply(showLevel) {
+        clampPan();
+        svg.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + scale + ")";
+        if (level) {
+          level.textContent = Math.round(scale * 100) + "%";
+          if (showLevel) {
+            level.classList.add("show");
+            clearTimeout(levelTimer);
+            levelTimer = setTimeout(function () { level.classList.remove("show"); }, 900);
+          }
+        }
+      }
+      function zoomAt(cx, cy, next) {
+        next = Math.min(MAX, Math.max(MIN, next));
+        if (next === scale) return;
+        // Keep the map point under (cx,cy) fixed on screen.
+        var mx = (cx - tx) / scale, my = (cy - ty) / scale;
+        scale = next;
+        tx = cx - mx * scale; ty = cy - my * scale;
+        apply(true);
+      }
+      function reset() { scale = 1; tx = 0; ty = 0; apply(true); }
+      function local(ev) {
+        var r = win.getBoundingClientRect();
+        return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+      }
+      function isControl(ev) { return !!(ev.target.closest && ev.target.closest(".map-zoom-controls")); }
+      win.addEventListener("pointerdown", function (ev) {
+        if (isControl(ev)) return;
+        pointers[ev.pointerId] = local(ev);
+        var ids = Object.keys(pointers);
+        if (ids.length === 1) { dragMoved = 0; lastX = pointers[ids[0]].x; lastY = pointers[ids[0]].y; }
+        if (ids.length === 2) {
+          var a = pointers[ids[0]], b = pointers[ids[1]];
+          pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+          pinchMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          suppressUntil = Date.now() + 400;
+        }
+      });
+      win.addEventListener("pointermove", function (ev) {
+        if (!pointers[ev.pointerId] || isControl(ev)) return;
+        var p = local(ev);
+        pointers[ev.pointerId] = p;
+        var ids = Object.keys(pointers);
+        if (ids.length === 2) {
+          var a = pointers[ids[0]], b = pointers[ids[1]];
+          var d = Math.hypot(a.x - b.x, a.y - b.y);
+          var mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          if (pinchDist > 0) zoomAt(mid.x, mid.y, scale * (d / pinchDist));
+          if (pinchMid) { tx += mid.x - pinchMid.x; ty += mid.y - pinchMid.y; apply(true); }
+          pinchDist = d; pinchMid = mid;
+          suppressUntil = Date.now() + 400;
+        } else if (ids.length === 1 && scale > 1) {
+          var dx = p.x - lastX, dy = p.y - lastY;
+          dragMoved += Math.abs(dx) + Math.abs(dy);
+          if (dragMoved > 8) {
+            tx += dx; ty += dy; apply(false);
+            win.classList.add("map-panning");
+            suppressUntil = Date.now() + 400;
+          }
+          lastX = p.x; lastY = p.y;
+        } else if (ids.length === 1) {
+          dragMoved += Math.abs(p.x - lastX) + Math.abs(p.y - lastY);
+          lastX = p.x; lastY = p.y;
+          if (dragMoved > 24) suppressUntil = Date.now() + 400;
+        }
+      });
+      function endPointer(ev) {
+        var wasPinch = Object.keys(pointers).length >= 2;
+        delete pointers[ev.pointerId];
+        if (Object.keys(pointers).length < 2) { pinchDist = 0; pinchMid = null; }
+        win.classList.remove("map-panning");
+        dragMoved = 0;
+      }
+      win.addEventListener("pointerup", endPointer);
+      win.addEventListener("pointercancel", endPointer);
+      win.addEventListener("wheel", function (ev) {
+        ev.preventDefault();
+        var p = local(ev);
+        zoomAt(p.x, p.y, scale * Math.exp(-ev.deltaY * 0.0016));
+      }, { passive: false });
+      // Swallow the click after a drag/pinch so it never builds.
+      win.addEventListener("click", function (ev) {
+        if (Date.now() < suppressUntil && !isControl(ev)) {
+          ev.preventDefault(); ev.stopPropagation();
+        }
+      }, true);
+      var zin = $("mapZoomInBtn"), zout = $("mapZoomOutBtn"), zreset = $("mapZoomResetBtn");
+      if (zin) zin.addEventListener("click", function () { zoomAt(win.clientWidth / 2, win.clientHeight / 2, scale * 1.4); });
+      if (zout) zout.addEventListener("click", function () { zoomAt(win.clientWidth / 2, win.clientHeight / 2, scale / 1.4); });
+      if (zreset) zreset.addEventListener("click", reset);
+      window.addEventListener("resize", function () { apply(false); });
+      apply(false);
+    })();
 
     // Board SVG Clicks
     $("boardSvg").addEventListener("click", function (ev) {
