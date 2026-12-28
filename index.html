@@ -126,11 +126,21 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 .ps-avatar { width:34px; height:34px; border-radius:50%; vertical-align:middle;
   border:2px solid rgba(255,255,255,.75); margin-right:7px; background:#0d1b2a; }
 
-/* Main App Single-Screen Layout */
+/* Main App Layout (v80): top bar fixed, middle (map + controls below it)
+   scrolls, sticky action bar + player dock pinned at the bottom.
+   The square map is ALWAYS full screen width on phones -- it never
+   shrinks to the height left over by banners/cards/dock (v78 did). */
 #gameScreen {
-  display: flex; flex-direction: column; width: 100%; height: 100dvh; overflow: hidden;
+  display: flex; flex-direction: column; width: 100vw; height: 100dvh; overflow: hidden;
   background: radial-gradient(circle at 50% 45%, #123352 0%, #091726 85%);
 }
+.game-scroll {
+  flex: 1 1 auto; min-height: 0; width: 100%;
+  overflow-y: auto; overflow-x: hidden;
+  -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.game-scroll::-webkit-scrollbar { display: none; }
 .top-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 6px 10px; background: rgba(11, 22, 34, 0.92);
@@ -260,12 +270,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
    pinch, wheel, drag, +/- buttons; reset restores 1:1.
    Page/UI never zooms. */
 .board-stage {
-  /* The ONLY flexible row: it absorbs whatever height the top bar,
-     banners, resource wheel, hand strip, sticky bar and player dock
-     leave, so the square map can never push the dock off-screen (v78). */
-  position: relative; flex: 1 1 auto; min-height: 0; width: 100%;
-  container-type: size;
-  display: flex; align-items: flex-start; justify-content: center; overflow: hidden;
+  /* Full-width stage inside .game-scroll: height is scoreboard reserve
+     + the square map. Extra controls scroll below it; the map itself
+     is never compressed to fit the remaining viewport height (v80). */
+  position: relative; flex: none; width: 100%;
+  display: block; overflow: hidden;
   padding-top: 58px;
   background:
     radial-gradient(ellipse 90% 75% at 50% 46%, rgba(110,155,185,0.26), rgba(0,0,0,0) 62%),
@@ -273,15 +282,11 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 }
 #mapWindow {
   position: relative; flex: none; overflow: hidden;
-  /* Square, as wide as the screen allows; capped by viewport height
-     (minus top bar/scoreboard/dock/action bar) so it never pushes
-     controls off-screen on short/desktop windows. */
-  width: min(100vw, calc(100dvh - 252px), 760px);
-  /* Fit the stage's actual remaining height, whatever else is open
-     below the map. Container units use the content box, which already
-     excludes the 58px scoreboard reserve (padding-top). */
-  width: min(100cqw, 100cqh, 760px);
-  min-width: 0; max-height: 100%;
+  /* Square, full width of the screen on phones (390px viewport ->
+     390x390 map); capped at 760px and centered on desktop. Height
+     pressure is handled by .game-scroll, never by shrinking the map. */
+  width: min(100vw, 760px);
+  margin: 0 auto;
   aspect-ratio: 1 / 1;
   border-top: 1px solid rgba(255,255,255,0.14);
   border-bottom: 1px solid rgba(255,255,255,0.14);
@@ -453,7 +458,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   /* Player tabs: always in flow at the very bottom, above the sticky
      bar (1000), drawer (60), trade sheet (90) and modal (120), and
      horizontally scrollable if names ever overflow (v78). */
-  position: relative; z-index: 1002;
+  position: sticky; bottom: 0; z-index: 1002;
   display: flex; align-items: center; gap: 4px;
   min-height: calc(62px + var(--safe-bottom));
   padding: 7px 6px calc(7px + var(--safe-bottom));
@@ -485,7 +490,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
    Roll / End Turn / Discard now / Move robber / Steal — can never be
    hidden below an open panel and make the game look stuck. */
 #stickyActionBar {
-  position: relative; z-index: 1000; flex-shrink: 0;
+  position: sticky; bottom: calc(62px + var(--safe-bottom)); z-index: 1000; flex-shrink: 0;
   display: flex; align-items: center; gap: 10px;
   padding: 8px 10px;
   background: linear-gradient(180deg, rgba(16,32,48,0.98), rgba(9,20,32,0.98));
@@ -1766,6 +1771,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
 
   <section id="bannerStack"></section>
 
+  <div class="game-scroll" id="gameScroll">
   <main class="board-stage">
     <section id="scoreboard" aria-label="Public Scoreboard"></section>
     <div id="mapWindow" aria-label="Game map. Pinch or use the zoom buttons to zoom the map, drag to pan.">
@@ -1797,6 +1803,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   </section>
 
   <section id="ownHandStrip" aria-label="Your hand"></section>
+  </div><!-- /.game-scroll -->
 
   <nav id="stickyActionBar" aria-label="Current action">
     <div class="sab-phase">
@@ -1842,7 +1849,7 @@ button:disabled { opacity: 0.42; cursor: not-allowed; }
   "use strict";
 
   var STORAGE_KEY = "catan_offline_v8";
-  var APP_VERSION = "v79"; // bump with every deploy; shown in diagnostics
+  var APP_VERSION = "v80"; // bump with every deploy; shown in diagnostics
   var HEX_R = 56;
   var CX = 300, CY = 290;
 
